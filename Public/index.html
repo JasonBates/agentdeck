@@ -134,11 +134,17 @@
     padding: 14px 18px 8px;
     display: grid; gap: 12px;
     grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    /* Fixed generous row height rather than 1fr: stretching rows to fill the panel
-       opens a dead gulf between the title and the meta row inside each card. This
-       leaves modest space below the last row instead, which reads as deliberate.
-       Tune --row to taste once it's on the real panel. */
-    grid-auto-rows: minmax(var(--row), auto);
+    /* Generous fixed floor (--row, set on the card and the empty slot) rather than 1fr:
+       stretching rows to fill the panel opens a dead gulf between the title and the
+       meta row inside each card. This leaves modest space below the last row instead,
+       which reads as deliberate. Tune --row to taste once it's on the real panel.
+       The floor lives on the cells, not in a minmax() here, because a row sized
+       minmax(176px, auto) only grows past 176px while the panel has spare height: on a
+       full deck a card with more to say stayed at the floor and its text was cut. A
+       max-content row always takes the height of its tallest card. Not auto: an auto
+       row's minimum is the card's min-height once one is set, so in Safari a full deck
+       held every row at the floor again. */
+    grid-auto-rows: max-content;
     align-content: start;
   }
   .card {
@@ -148,10 +154,16 @@
     border-left: 3px solid var(--dim);
     border-radius: 12px;
     padding: 12px 14px 11px;
-    min-height: 116px;
+    min-height: var(--row);
     display: flex; flex-direction: column; gap: 8px;
     transition: background .12s ease, transform .12s ease;
   }
+  /* Nothing in a card may shrink: Safari squashes a line-clamped title (-webkit-box,
+     overflow hidden) straight through its glyphs when it is given less than its height.
+     A card with that much to say grows, and its row with it. This was once scoped to
+     the widths where it had been seen, and the 11-inch iPad Pro (1210 wide) fell
+     outside them. */
+  .card > * { flex-shrink: 0; }
   .card:active { background: var(--card-hi); transform: scale(.985); }
   /* ── card states ───────────────────────────────────────────────────────────
      Precedence, lowest to highest: unread-finished → blocked → selected.
@@ -313,7 +325,7 @@
   /* An empty slot. The deck is a board you arrange rather than a queue, so a gap you
      leave stays a gap — and it only draws itself while you're holding a card, because
      the rest of the time the empty space is the point. */
-  .hole { border: 1px dashed transparent; border-radius: 12px; }
+  .hole { border: 1px dashed transparent; border-radius: 12px; min-height: var(--row); }
   body.dragging .hole { border-color: #2f3541; }
   .hole.dropzone { border-color: #8b96a8; background: #161a20; }
   /* Stop the panel scrolling under the finger once a drag has started. */
@@ -691,13 +703,9 @@
   /* The base grid becomes one column below 648px: 300px + 300px + 12px gap +
      36px page padding. A card owns the whole row here, so let its complete content
      stack determine the height while preserving --row as the floor for short cards
-     and empty slots. Line-clamped copy is overflow-hidden and otherwise flex-shrinks
-     to fractions of a line, which visibly slices the title and subtitle in half. */
+     and empty slots. */
   @media (max-width: 647px) {
-    main { grid-auto-rows: auto; }
-    .card { height: max-content; min-height: var(--row); }
-    .card > * { flex-shrink: 0; }
-    .hole { min-height: var(--row); }
+    .card { height: max-content; }
   }
   /* iPhone landscape is a control surface, not a miniature monitoring dashboard.
      Keep four agents visible and tappable at once, preserve quota + bridge health,
@@ -720,10 +728,9 @@
       --row: 164px;
       padding: 8px 10px; gap: 8px;
       grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-      grid-auto-rows: minmax(var(--row), auto);
     }
     .card {
-      min-height: 0; padding: 8px 9px 7px; border-radius: 9px; gap: 5px;
+      padding: 8px 9px 7px; border-radius: 9px; gap: 5px;
     }
     .card.working::before { border-radius: 8px; }
     .row { gap: 5px; }
@@ -837,15 +844,13 @@
   .aero-note {
     grid-column: 1 / -1; font-size: 12px; color: var(--muted); padding: 0 4px; margin-top: -2px;
   }
-  /* 10.5-inch iPad landscape (1112 x 834): with the workspace bar in place, exactly two
-     rows of three cards fill the grid instead of two and a slice of a third. Rows are a
-     share of the grid's own height, so more than six agents still scroll. */
-  /* Nothing in a card may shrink to meet that height: Safari squashes a line-clamped
-     title (-webkit-box, overflow hidden) straight through its glyphs when a two-line
-     title and outcome overrun the row. A card with that much to say grows instead. */
-  @media (min-width: 901px) and (max-width: 1180px) and (orientation: landscape) and (min-height: 501px) {
-    main { grid-auto-rows: minmax(calc((100% - 12px) / 2), auto); }
-    .card > * { flex-shrink: 0; }
+  /* iPad landscape, from the 10.5-inch (1112 x 834) to the 11-inch Pro (1210 x 834):
+     with the workspace bar in place, exactly two rows of three cards fill the grid
+     instead of two and a slice of a third. The floor is a share of the grid's own
+     height (cqh, hence the container), so more than six agents still scroll. */
+  @media (min-width: 901px) and (max-width: 1210px) and (orientation: landscape) and (min-height: 501px) {
+    main { container-type: size; }
+    .card, .hole { min-height: calc((100cqh - 12px) / 2); }
   }
   /* Portrait and split view: numbers and icons only, one row. */
   @media (max-width: 900px) {
