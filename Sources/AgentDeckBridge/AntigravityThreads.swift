@@ -11,8 +11,8 @@ import SQLite3
 //
 // What it does keep is a summary table, `conversation_summaries.db`, with a row per
 // conversation: its id, Antigravity's own title for it, the folder it works in, whether a
-// turn is running, and when it last changed. With AGENTDECK_AGY_THREADS set, each recent
-// conversation becomes a card on the RC board, read from that table and from the same
+// turn is running, and when it last changed. With AGENTDECK_AGY_THREADS set, each
+// conversation that has not been archived becomes a card on the RC board, read from that table and from the same
 // transcript an `agy` pane's card reads. Tapping one opens the conversation in the web
 // view, since there is no pane to focus.
 //
@@ -157,8 +157,11 @@ struct AgyThread: Equatable {
         return url.path
     }
 
-    /// Top-level conversations of the CLI that are running now or changed within
-    /// `recentHours`, newest first. Subagent conversations and killed ones are left out.
+    /// Top-level conversations of the CLI, newest first. Subagent conversations and
+    /// killed ones are left out. A conversation stays until it is archived (see
+    /// `isArchived`): one left running overnight must still be there in the morning, and
+    /// the deck already fades a card that finished hours ago and has been looked at.
+    /// `recentHours`, when above zero, restores a cut-off for idle conversations.
     ///
     /// The table is in WAL mode and the server is writing to it, so it is opened
     /// read-only, queried and closed each time; an immutable open would read a stale
@@ -181,7 +184,7 @@ struct AgyThread: Equatable {
             FROM conversation_summaries
             WHERE app_data_dir = 'antigravity-cli'
               AND killed = 0 AND nesting_depth = 0 AND parent_conversation_id = ''
-              AND (status = 'CASCADE_RUN_STATUS_RUNNING'
+              AND (?1 <= 0 OR status = 'CASCADE_RUN_STATUS_RUNNING'
                    OR julianday('now') - julianday(last_modified_time) < ?1 / 24.0)
             ORDER BY last_modified_time DESC
             LIMIT 24

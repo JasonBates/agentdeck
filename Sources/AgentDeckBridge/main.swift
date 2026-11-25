@@ -83,14 +83,15 @@ let remoteWorkspace = env["AGENTDECK_REMOTE_WORKSPACE"]
     .flatMap { $0.isEmpty ? nil : $0 }
 let remoteThreads: RemoteThreads? = remoteWorkspace == nil ? nil : RemoteThreads()
 // Conversations behind Antigravity's background remote-control server, as cards in the
-// same workspace. Off unless AGENTDECK_AGY_THREADS is set; AGENTDECK_AGY_RECENT_HOURS is
-// how long an idle conversation stays on the deck. A tap opens the web view only when
+// same workspace. Off unless AGENTDECK_AGY_THREADS is set. A conversation stays on the
+// deck until it is archived; AGENTDECK_AGY_RECENT_HOURS, if set above zero, also drops
+// idle ones older than that. A tap opens the web view only when
 // AGENTDECK_AGY_WEB_ACCOUNT gives the email of the Google account the server is signed
 // in with; unset, the cards are read-only. See AntigravityThreads.swift.
 let agyThreads: AgyThreads? = {
     guard remoteWorkspace != nil, let on = env["AGENTDECK_AGY_THREADS"],
           !["", "0", "off", "false", "no"].contains(on.lowercased()) else { return nil }
-    let hours = env["AGENTDECK_AGY_RECENT_HOURS"].flatMap(Double.init).map { max(0.25, $0) } ?? 6
+    let hours = env["AGENTDECK_AGY_RECENT_HOURS"].flatMap(Double.init).map { max(0, $0) } ?? 0
     return AgyThreads(recentHours: hours, account: env["AGENTDECK_AGY_WEB_ACCOUNT"] ?? "")
 }()
 

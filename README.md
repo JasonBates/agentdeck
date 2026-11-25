@@ -62,8 +62,9 @@ dashboards do, because that is where the useful signal is.
 - **Antigravity's conversation list**, only with `AGENTDECK_AGY_THREADS=1`:
   `~/.gemini/antigravity-cli/conversation_summaries.db` (each conversation's id, title,
   folder, run state and last change), each one's `annotations/<id>.pbtxt` (whether it is
-  archived) and the installation id in `antigravity_state.pbtxt`. Conversations behind `agy remote-control serve` that are
-  running, or changed in the last `AGENTDECK_AGY_RECENT_HOURS` (default 6), become cards
+  archived) and the installation id in `antigravity_state.pbtxt`. Conversations behind
+  `agy remote-control serve` that have not been archived (or, with
+  `AGENTDECK_AGY_RECENT_HOURS` set, are running or changed within that many hours) become cards
   on the RC board; tapping one opens it at antigravity.google.com in the browser of the
   Mac whose deck was tapped. Taps do nothing unless `AGENTDECK_AGY_WEB_ACCOUNT` gives the
   email of the Google account the Antigravity server is signed in with; the link names

@@ -87,6 +87,9 @@ final class AntigravityThreadsTests: XCTestCase {
         XCTAssertEqual(found?.map(\.working), [false, true])
         XCTAssertEqual(found?.first?.cwd, "/Users/someone/repo")
         XCTAssertEqual(found?.first?.title, "Title aa")
+        // With no cut-off the old idle one stays too: only archiving removes a card.
+        XCTAssertEqual(Set(AgyThread.read(database: url.path, recentHours: 0)?.map(\.conversationId) ?? []),
+                       [id(1), id(2), id(3)])
         // Unreadable is not the same as empty: the caller keeps what it had.
         XCTAssertNil(AgyThread.read(database: "/nonexistent/x.db", recentHours: 6))
     }
