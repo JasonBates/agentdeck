@@ -2,7 +2,7 @@
 
 A glanceable dashboard for your [Herdr](https://herdr.dev/) coding-agent sessions,
 served from a Mac to any browser on your Tailscale network. Put an old iPad next to the
-keyboard and it shows every Claude Code, Codex and pi session at once: which one is
+keyboard and it shows every Claude Code, Codex, pi and Antigravity session at once: which one is
 working, which one finished while you were looking elsewhere, and what each one is
 actually doing, in a title, a subtitle and an outcome written by a local model from the
 session's own transcript. Tap a card to focus that pane in Herdr.
@@ -21,7 +21,7 @@ from Omarchy/Quickshell to macOS.
 
 ## What it does
 
-- One feed for Claude, Codex and pi sessions, grouped by repository. Linked worktrees
+- One feed for Claude, Codex, pi and Antigravity CLI (`agy`) sessions, grouped by repository. Linked worktrees
   stay under one project pill and keep their own workspace label on the card.
 - Live state pushed over Server-Sent Events. A focus change on the desktop reaches the
   panel in 25 to 90 ms; a one-second poll remains as a reconciliation backstop.
@@ -54,10 +54,26 @@ dashboards do, because that is where the useful signal is.
 - **Herdr state** through `herdr api snapshot` and the event socket, plus the visible
   screen of working panes (and idle Claude and Codex panes every 5 s) to parse phase and
   background-work lines.
-- **Agent transcripts on disk**: `~/.claude/projects`, `~/.codex/sessions`, and the pi
-  session path Herdr reports. Bounded excerpts of your own prompts and the agent's
+- **Agent transcripts on disk**: `~/.claude/projects`, `~/.codex/sessions`, the pi
+  session path Herdr reports, and for Antigravity the conversation's `transcript.jsonl`
+  under `~/.gemini/antigravity-cli/brain` (or `~/.gemini/antigravity/brain`). Bounded excerpts of your own prompts and the agent's
   replies are sent to **Ollama on 127.0.0.1** to generate headings. Nothing is sent
   anywhere else. Set `AGENTDECK_MODEL=off` and no transcript text leaves the process.
+- **Antigravity's conversation list**, only with `AGENTDECK_AGY_THREADS=1`:
+  `~/.gemini/antigravity-cli/conversation_summaries.db` (each conversation's id, title,
+  folder, run state and last change), each one's `annotations/<id>.pbtxt` (whether it is
+  archived) and the installation id in `antigravity_state.pbtxt`. Conversations behind `agy remote-control serve` that are
+  running, or changed in the last `AGENTDECK_AGY_RECENT_HOURS` (default 6), become cards
+  on the RC board; tapping one opens it at antigravity.google.com in the browser of the
+  Mac whose deck was tapped. Taps do nothing unless `AGENTDECK_AGY_WEB_ACCOUNT` gives the
+  email of the Google account the Antigravity server is signed in with; the link names
+  that account, so it does not depend on the order of accounts in a browser. `AGENTDECK_AGY_BROWSER` names a
+  Chromium browser (for example `Google Chrome`) whose existing Antigravity tab is reused
+  through AppleScript, so taps do not pile up tabs; macOS asks once for permission to
+  control it. It needs `AGENTDECK_REMOTE_WORKSPACE` too.
+- **A presence command**, only if you set `AGENTDECK_PRESENCE_COMMAND`: it is run on each
+  tap of a thread card from a deck that is not the laptop deck, and if it prints `laptop`
+  the thread opens on the laptop (over the `laptop` SSH alias) instead of on this Mac.
 - **A heading log** at `~/.local/state/agentdeck/headings.jsonl`: every generated
   heading, accepted or rejected, with the pane and transcript path. It rolls at 20 MB.
   Delete it whenever you like.

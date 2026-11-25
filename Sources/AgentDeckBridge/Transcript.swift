@@ -235,9 +235,35 @@ enum Transcript {
                   let role = p["role"] as? String,
                   let text = flatten(p["content"]) else { return nil }
             return (role, text)
+        case "agy":
+            // Antigravity writes one row per step. Only two kinds are conversation:
+            // what the user typed, and a model step that said something. GENERIC rows
+            // are tool output and SYSTEM_MESSAGE rows are injected reminders; a
+            // PLANNER_RESPONSE that only called tools has no content.
+            guard let type = obj["type"] as? String,
+                  let content = obj["content"] as? String, !content.isEmpty else { return nil }
+            switch type {
+            case "USER_INPUT":       return ("user", unwrapUserRequest(content))
+            case "PLANNER_RESPONSE": return ("assistant", content)
+            default:                 return nil
+            }
         default:
             return nil
         }
+    }
+
+    /// Antigravity wraps every prompt as `<USER_REQUEST>…</USER_REQUEST>` and follows it
+    /// with blocks of its own (the local time, a changed setting). Left as it is, the
+    /// leading `<` gets the whole turn dropped by `isRealPrompt`, and the trailing blocks
+    /// would be read as the user's words. The last closing tag is the one matched, so a
+    /// prompt that quotes the tag itself is still taken whole.
+    static func unwrapUserRequest(_ text: String) -> String {
+        guard let open = text.range(of: "<USER_REQUEST>"),
+              let close = text.range(of: "</USER_REQUEST>", options: .backwards,
+                                     range: open.upperBound..<text.endIndex)
+        else { return text }
+        return text[open.upperBound..<close.lowerBound]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// `content` is a plain string for a typed prompt and an array of blocks for
@@ -349,7 +375,7 @@ enum Transcript {
         // Vocatives and softeners: "morning claude", "thanks mate", "ok cool".
         // "you" is deliberately absent: it belongs to whole phrases that are matched
         // outright ("thank you", "how are you"), and stripping it left "thank" unmatched.
-        let filler: Set<String> = ["claude", "codex", "pi", "there", "mate", "buddy",
+        let filler: Set<String> = ["claude", "codex", "pi", "gemini", "there", "mate", "buddy",
                                    "again", "all", "cool", "please", "now", "then"]
         let core = words.filter { !filler.contains($0) }
         guard !core.isEmpty else { return false }

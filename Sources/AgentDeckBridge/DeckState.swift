@@ -149,6 +149,15 @@ enum Deck {
     }
 
     /// A title carrying no information beyond what the project chip already shows.
+    /// A terminal title that is a command line, not a name. An agent that sets no title
+    /// of its own (Antigravity) leaves the shell's in place, which is whatever launched
+    /// it: "/Users/…/agy-rc-loop vault". Taken as the title, the card was named after
+    /// its launcher and the model was never asked for a better one.
+    static func isCommandLine(_ raw: String?) -> Bool {
+        let t = (raw ?? "").trimmingCharacters(in: .whitespaces)
+        return t.hasPrefix("/") || t.hasPrefix("~/")
+    }
+
     static func isGeneric(_ title: String, project: String) -> Bool {
         if title == "—" || title.isEmpty { return true }
         if title.caseInsensitiveCompare(project) == .orderedSame { return true }
@@ -193,6 +202,7 @@ enum Deck {
             var title = cleanTitle(a.terminalTitleStripped)
             var tabLabel = tab?.label ?? ""
             let titleWasGeneric = isGeneric(title, project: cwdName)
+                || isCommandLine(a.terminalTitleStripped)
             var promotedTab = false
             if titleWasGeneric, !tabLabel.isEmpty {
                 title = tabLabel

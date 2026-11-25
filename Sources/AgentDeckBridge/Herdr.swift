@@ -24,13 +24,14 @@ struct HerdrSnapshot: Decodable {
 }
 
 /// `kind` is "id" for Claude/Codex (a session UUID) and "path" for pi (a JSONL path).
+/// Antigravity (`agy`) reports a conversation id and sometimes a path; either is handled.
 struct HerdrAgentSession: Decodable {
     let kind: String?
     let value: String?
 }
 
 struct HerdrAgent: Decodable {
-    let agent: String              // "claude" | "codex" | "pi" | ...
+    let agent: String              // "claude" | "codex" | "pi" | "agy" | ...
     let agentSession: HerdrAgentSession?
     let agentStatus: String        // "idle" | "working" | ...
     let cwd: String

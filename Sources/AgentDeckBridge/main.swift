@@ -82,6 +82,17 @@ let remoteWorkspace = env["AGENTDECK_REMOTE_WORKSPACE"]
     .map { $0.trimmingCharacters(in: .whitespaces) }
     .flatMap { $0.isEmpty ? nil : $0 }
 let remoteThreads: RemoteThreads? = remoteWorkspace == nil ? nil : RemoteThreads()
+// Conversations behind Antigravity's background remote-control server, as cards in the
+// same workspace. Off unless AGENTDECK_AGY_THREADS is set; AGENTDECK_AGY_RECENT_HOURS is
+// how long an idle conversation stays on the deck. A tap opens the web view only when
+// AGENTDECK_AGY_WEB_ACCOUNT gives the email of the Google account the server is signed
+// in with; unset, the cards are read-only. See AntigravityThreads.swift.
+let agyThreads: AgyThreads? = {
+    guard remoteWorkspace != nil, let on = env["AGENTDECK_AGY_THREADS"],
+          !["", "0", "off", "false", "no"].contains(on.lowercased()) else { return nil }
+    let hours = env["AGENTDECK_AGY_RECENT_HOURS"].flatMap(Double.init).map { max(0.25, $0) } ?? 6
+    return AgyThreads(recentHours: hours, account: env["AGENTDECK_AGY_WEB_ACCOUNT"] ?? "")
+}()
 
 let modelMonitor: LocalModelMonitor? = modelName == "off"
     ? nil
@@ -143,9 +154,62 @@ func openThread(_ pane: String, open: (String) -> Bool) -> Bool {
     return true
 }
 
+// Which Mac a thread should open on when the deck that was tapped does not say. A deck
+// on an iPad or a phone belongs to neither Mac, and opening on the Studio while its owner
+// sits at the laptop opens a page nobody sees. AGENTDECK_PRESENCE_COMMAND names a command
+// that prints "laptop" when the laptop is the one in use; anything else, or no command,
+// means this Mac.
+let presenceCommand = env["AGENTDECK_PRESENCE_COMMAND"]
+    .map { $0.trimmingCharacters(in: .whitespaces) }
+    .flatMap { $0.isEmpty ? nil : $0 }
+func userIsAtLaptop() -> Bool {
+    guard let presenceCommand,
+          let data = try? Shell.run("/bin/sh", ["-c", presenceCommand], timeout: 6),
+          let out = String(data: data, encoding: .utf8) else { return false }
+    return out.trimmingCharacters(in: .whitespacesAndNewlines) == "laptop"
+}
+func openHere(_ url: String) -> Bool { (try? Shell.run("/usr/bin/open", [url])) != nil }
+/// `url` passes through the laptop's shell, so callers hand over only addresses built
+/// from checked parts: no quote can appear in one.
+func openOnLaptop(_ url: String) -> Bool {
+    guard !url.contains("'") else { return false }
+    return (try? Shell.run("/usr/bin/ssh", RemoteAeroSpace.sshArguments + ["open '\(url)'"],
+                           timeout: 8)) != nil
+}
+
+// An Antigravity conversation opens in the web view, in the default browser of the Mac
+// doing the opening.
+// AGENTDECK_AGY_BROWSER names the browser to reuse a tab in (see
+// AgyThread.reuseTabScript); without it, or if scripting the browser fails, the address
+// is handed to `open`, which makes a new tab.
+let agyBrowser = env["AGENTDECK_AGY_BROWSER"]
+    .map { $0.trimmingCharacters(in: .whitespaces) }
+    .flatMap { $0.isEmpty ? nil : $0 }
+func openAgyThread(_ pane: String, onLaptop: Bool) -> Bool {
+    guard let agyThreads, let target = agyThreads.webURL(pane: pane) else { return false }
+    var opened = false
+    if let agyBrowser,
+       let script = target.thread.reuseTabScript(browser: agyBrowser, url: target.url) {
+        opened = onLaptop
+            ? (try? Shell.run("/usr/bin/ssh",
+                              RemoteAeroSpace.sshArguments + ["osascript -e '\(script)'"],
+                              timeout: 8)) != nil
+            : (try? Shell.run("/usr/bin/osascript", ["-e", script], timeout: 6)) != nil
+    }
+    if !opened { opened = onLaptop ? openOnLaptop(target.url) : openHere(target.url) }
+    guard opened else { return false }
+    agyThreads.markOpened(pane: pane)
+    return true
+}
+
 server.onFocus = { pane in
     if pane.hasPrefix(RemoteThread.panePrefix) {
-        return openThread(pane) { url in (try? Shell.run("/usr/bin/open", [url])) != nil }
+        let laptop = userIsAtLaptop()
+        if pane.hasPrefix(AgyThread.panePrefix) {
+            return openAgyThread(pane, onLaptop: laptop)
+        }
+        if laptop { return server.onLaptopFocus?(pane) ?? false }
+        return openThread(pane, open: openHere)
     }
     guard let src = source else { return false }
     do { try src.focus(pane: pane); return true }
@@ -161,6 +225,11 @@ server.onFocus = { pane in
 // and underscores before it gets there.
 server.onLaptopFocus = { pane in
     guard pane.hasPrefix(RemoteThread.panePrefix) else { return server.onFocus?(pane) ?? false }
+    if pane.hasPrefix(AgyThread.panePrefix) {
+        // The address is built here from values read off disk and held to strict
+        // patterns (AgyThread.webURL), so nothing from the request reaches the shell.
+        return openAgyThread(pane, onLaptop: true)
+    }
     let id = pane.dropFirst(RemoteThread.panePrefix.count)
     guard !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") })
     else { return false }
@@ -240,6 +309,11 @@ func runTick() {
                 snap = snap.replacingRemoteServers(workspaceLabel: remoteWorkspace,
                                                    threads: remoteThreads.current(),
                                                    opened: remoteThreads.isOpen)
+            }
+            if let agyThreads {
+                snap = snap.addingAgyThreads(workspaceLabel: remoteWorkspace,
+                                             threads: agyThreads.current(),
+                                             opened: agyThreads.isOpen)
             }
             payload = Deck.payload(from: snap, herdrDetail: "herdr \(snap.version)",
                                    source: src, summariser: summariser, events: eventStatus)

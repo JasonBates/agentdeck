@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - How full is each agent's context window
 //
-// All three agents write transcripts to disk, in three different shapes. None of this
+// Every agent writes a transcript to disk, each in its own shape. None of this
 // touches an API or a credential — it's all local files.
 //
 //   claude  ~/.claude/projects/<cwd-as-dashes>/<session-uuid>.jsonl
@@ -12,6 +12,8 @@ import Foundation
 //   codex   ~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl
 //           last event_msg/token_count; context = info.last_token_usage.total_tokens
 //           and — uniquely — the real limit in info.model_context_window
+//   agy     ~/.gemini/antigravity-cli/brain/<conversation-uuid>/.system_generated/logs/transcript.jsonl
+//           (Antigravity CLI) last PLANNER_RESPONSE; context = input_tokens + cache_read_tokens
 //
 // Transcripts get large (a live codex rollout here is 66MB), so every reader seeks to
 // the tail and caches against file size + mtime.
@@ -68,9 +70,41 @@ enum ContextReader {
             return value
         case "codex":
             return codexPath(for: value, under: "\(home)/.codex/sessions")
+        case "agy":
+            return agyPath(for: value, home: home)
         default:
             return nil
         }
+    }
+
+    /// Antigravity keeps one directory per conversation, named by the conversation id,
+    /// with the readable transcript at a fixed place inside it. The CLI and the desktop
+    /// app use the same layout under different roots.
+    static let agyRoots = [".gemini/antigravity-cli", ".gemini/antigravity"]
+    static let agyTranscript = ".system_generated/logs/transcript.jsonl"
+    private static let agyConversationId = try! NSRegularExpression(
+        pattern: "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+    /// Herdr's Antigravity hook reports the conversation id and, when Antigravity gives
+    /// one, a transcript path. Which of the two reaches the snapshot is Herdr's choice,
+    /// so both are accepted: a JSONL path that exists is used as it stands, and anything
+    /// else is searched for a conversation id, which locates the transcript on its own.
+    /// The last id in the value is the one taken, since a path may hold others before it.
+    static func agyPath(for value: String, home: String = NSHomeDirectory()) -> String? {
+        let fm = FileManager.default
+        if value.hasSuffix(".jsonl"), fm.fileExists(atPath: value) { return value }
+        // Foundation cannot search a regular expression backwards, so every id is
+        // matched and the last one kept.
+        let ns = value as NSString
+        guard let last = agyConversationId
+            .matches(in: value, range: NSRange(location: 0, length: ns.length)).last
+        else { return nil }
+        let id = ns.substring(with: last.range).lowercased()
+        for root in agyRoots {
+            let p = "\(home)/\(root)/brain/\(id)/\(agyTranscript)"
+            if fm.fileExists(atPath: p) { return p }
+        }
+        return nil
     }
 
     static func read(agent kind: String, session: HerdrAgentSession?, cwd: String) -> ContextUse? {
@@ -85,6 +119,7 @@ enum ContextReader {
         case "claude": return cached(p, parse: parseClaude)
         case "pi":     return cached(p, parse: parsePi)
         case "codex":  return cached(p, parse: parseCodex)
+        case "agy":    return cached(p, parse: parseAgy)
         default:       return nil
         }
     }
@@ -284,6 +319,20 @@ enum ContextReader {
             // The only agent that states its own window. Trust it.
             let limit = info["model_context_window"] as? Int ?? inferLimit(model: nil, used: used)
             return make(used: used, limit: limit, model: nil)
+        }
+        return nil
+    }
+
+    /// Antigravity records token counts on each model step. Tool output and injected
+    /// system rows carry none, so the newest PLANNER_RESPONSE is the live reading. The
+    /// transcript does not state the window, so the limit comes from the model's family.
+    private static func parseAgy(_ path: String, _ size: Int, _ mtime: Date) -> ContextUse? {
+        for obj in tailObjects(path, size, mtime) {
+            guard obj["type"] as? String == "PLANNER_RESPONSE" else { continue }
+            let used = (obj["input_tokens"] as? Int ?? 0) + (obj["cache_read_tokens"] as? Int ?? 0)
+            guard used > 0 else { continue }
+            let model = obj["model"] as? String
+            return make(used: used, limit: inferLimit(model: model, used: used), model: model)
         }
         return nil
     }

@@ -34,6 +34,7 @@
     --claude: #d97757;
     --codex: #9fb4c7;
     --pi: #b48ead;
+    --agy: #7aa2f7;
     --mono: ui-monospace, "SF Mono", Menlo, monospace;
     /* Nine tiles is the worst case: 3 rows must fit between header and status rail.
        Rows still grow past this when a card needs it. */
@@ -341,6 +342,7 @@
   .kind.claude { color: var(--claude); }
   .kind.codex  { color: var(--codex); }
   .kind.pi     { color: var(--pi); }
+  .kind.agy    { color: var(--agy); }
   /* Clipped, not wrapped: a long tab label used to run straight out of the card. */
   .ws {
     font-size: 11px; color: var(--dim); margin-left: auto; white-space: nowrap;
@@ -963,6 +965,11 @@
   var ALL_HERDR = ':herdr', ALL_RC = ':rc', ALL = ':all';
   function isRemote(paneId) { return String(paneId).indexOf('rc:') === 0; }
   function isBoard(id) { return id === ALL_HERDR || id === ALL_RC || id === ALL; }
+  // A filter by agent rather than by project: every Antigravity card, pane or thread.
+  // Its conversations mostly live behind one background server and spread across
+  // projects, so "what is Antigravity doing" has no project pill to answer it.
+  var KIND_AGY = ':agy';
+  function isAgy(a) { return a.kind === 'agy'; }
   var selected = ALL_HERDR;   // which pill is filtering the grid
   var last = null;        // last payload, so a pill tap can re-render without waiting
   var newTabWorkspaceId = null;
@@ -1215,6 +1222,12 @@
   // cards sit in the thread's folder or above it, or else the one named after the
   // folder. A thread outside every project lives in RC alone.
   function projectFor(a, ws) {
+    // A workspace named after the thread's own folder is its project outright. Only
+    // then does the folder decide: a workspace opened at that folder for another
+    // purpose (one labelled "agy", sitting at the vault) otherwise claims every thread
+    // working there and the project that is actually named for the folder gets none.
+    var own = ws.find(function (w) { return w.label === a.project; });
+    if (own) return own.id;
     var cwd = String(a.cwd || ''), best = null, depth = -1;
     Object.keys(projectDirs).forEach(function (id) {
       Object.keys(projectDirs[id]).forEach(function (dir) {
@@ -1223,9 +1236,7 @@
         }
       });
     });
-    if (best) return best;
-    var named = ws.find(function (w) { return w.label === a.project; });
-    return named ? named.id : null;
+    return best;
   }
 
   // Pill counts come from the cards rather than the bridge, which counts a phone
@@ -1272,7 +1283,8 @@
     }
 
     // A project can disappear while filtered to it; fall back rather than blank out.
-    if (!isBoard(selected) && !ws.some(function (w) {
+    var agyCount = all.filter(isAgy).length;
+    if (!isBoard(selected) && !(selected === KIND_AGY && agyCount) && !ws.some(function (w) {
       return w.id === selected;
     })) selected = ALL_HERDR;
 
@@ -1298,6 +1310,7 @@
     pills.innerHTML = pill(ALL, 'Herdr+RC', tally(mixedAgents, false)) +
       pill(ALL_HERDR, 'Herdr', tally(herdrAgents, false)) +
       pill(ALL_RC, 'RC', tally(rcAgents, false)) +
+      (agyCount ? pill(KIND_AGY, 'agy', tally(herdrAgents.concat(rcAgents).filter(isAgy), false)) : '') +
       ws.map(function (w) {
         return pill(w.id, w.label, tally(herdrAgents.concat(rcAgents).filter(function (a) {
           return inProject(a, w.id);
@@ -1306,7 +1319,7 @@
 
     var selectedWorkspace = ws.find(function (w) { return w.id === selected; });
     newTabWorkspaceId = selectedWorkspace ? selectedWorkspace.newTabWorkspaceId : null;
-    newTabAction.hidden = isBoard(selected);
+    newTabAction.hidden = isBoard(selected) || selected === KIND_AGY;
     newTabAction.disabled = creatingTab || !newTabWorkspaceId || !(d.herdr && d.herdr.ok);
     newTabAction.setAttribute('aria-label', selectedWorkspace
       ? 'Create a new tab in ' + selectedWorkspace.label
@@ -1319,6 +1332,7 @@
     var agents = selected === ALL_HERDR ? herdrAgents
                : selected === ALL_RC ? rcAgents
                : selected === ALL ? mixedAgents
+               : selected === KIND_AGY ? herdrAgents.concat(rcAgents).filter(isAgy)
                : herdrAgents.concat(rcAgents).filter(function (a) {
                    return inProject(a, selected);
                  });

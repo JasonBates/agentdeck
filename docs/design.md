@@ -152,7 +152,7 @@ since there would be nothing to find.
 agent. It is shown only as a temporary fallback when no outcome is available, so a card
 does not repeat two descriptions of the same work.
 
-**Context** — transcript-derived context-window fill for Claude, pi and Codex. It sits
+**Context** — transcript-derived context-window fill for Claude, pi, Codex and Antigravity. It sits
 above the outcome because it describes session pressure, not the work itself.
 
 **Outcome** — three labelled rows from the latest completed reply: **done**, **next**
@@ -169,7 +169,7 @@ than presenting completed work as current. Every generation, ask included, is lo
 
 ## Context gauge
 
-All three agents write transcripts to disk, in three different shapes. Nothing here
+Every agent writes a transcript to disk, each in its own shape. Nothing here
 touches an API or a credential.
 
 | Agent | Transcript | Context reading |
@@ -177,11 +177,27 @@ touches an API or a credential.
 | claude | `~/.claude/projects/<cwd-slug>/<uuid>.jsonl` | last `message.usage`: `input + cache_read + cache_creation` |
 | pi | path handed over by Herdr (`agent_session.kind == "path"`) | last `type:"message"`: `usage.input + usage.cacheRead` |
 | codex | `~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl` | last `event_msg`/`token_count`: `info.last_token_usage.total_tokens` |
+| agy | `~/.gemini/antigravity-cli/brain/<conversation-uuid>/.system_generated/logs/transcript.jsonl` | last `PLANNER_RESPONSE`: `input_tokens + cache_read_tokens` |
 
 Codex is the only one that states its own window — `info.model_context_window` (258400
 here) — so it needs no guessing. Its rollout also carries a full `rate_limits` block
 (`used_percent`, `window_minutes`, `resets_at`, `plan_type`), which is a local,
 credential-free replacement for part of the codexbar capacity feed. Not wired up yet.
+
+Antigravity CLI (`agy`) needs Herdr's own hook before any of this works: `herdr integration
+install antigravity-cli` writes it into `~/.gemini/config/hooks`, and it reports the
+conversation id (and a transcript path when Antigravity supplies one) on each prompt.
+AgentDeck accepts either. Each prompt is stored wrapped in `<USER_REQUEST>` with metadata
+blocks after it, so the wrapper is removed before the prompt filters see the turn. Tool
+output (`GENERIC`) and injected reminders (`SYSTEM_MESSAGE`) are not conversation and are
+skipped. The transcript does not state a window, so the gauge assumes 1M for Gemini
+models. The phase line and background-work chip are not parsed for Antigravity.
+Conversations run by the background `agy remote-control serve` process have no Herdr pane.
+With `AGENTDECK_AGY_THREADS` set they are read from Antigravity's own summary table and
+shown as threads on the RC board, each opening in the web view when tapped; the reasoning
+and the address format are at the top of `AntigravityThreads.swift`. A conversation a
+Herdr pane is running keeps its pane card and gets no second one. The desktop app's
+conversations are not shown.
 
 Gotchas found the hard way:
 

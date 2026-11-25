@@ -352,4 +352,67 @@ final class TranscriptTests: XCTestCase {
             XCTAssertTrue(Summariser.namesWork(heading), "should be kept: \(heading)")
         }
     }
+
+    // MARK: - Antigravity
+
+    private func agyRow(_ type: String, _ fields: [String: Any]) throws -> String {
+        var object = fields
+        object["type"] = type
+        object["status"] = "DONE"
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private func agyPrompt(_ text: String) throws -> String {
+        try agyRow("USER_INPUT", ["source": "USER_EXPLICIT", "content": """
+            <USER_REQUEST>
+            \(text)
+            </USER_REQUEST>
+            <ADDITIONAL_METADATA>
+            The current local time is: 2026-11-25T08:50:07Z.
+            </ADDITIONAL_METADATA>
+            """])
+    }
+
+    func testAntigravityPromptIsLiftedOutOfItsEnvelope() {
+        let wrapped = """
+            <USER_REQUEST>
+            compare it with </USER_REQUEST> in the docs
+            </USER_REQUEST>
+            <USER_SETTINGS_CHANGE>
+            The user changed setting `Model Selection`.
+            </USER_SETTINGS_CHANGE>
+            """
+        XCTAssertEqual(Transcript.unwrapUserRequest(wrapped),
+                       "compare it with </USER_REQUEST> in the docs")
+        XCTAssertEqual(Transcript.unwrapUserRequest("no envelope here"), "no envelope here")
+    }
+
+    func testAntigravityDigestReadsPromptsAndRepliesAndSkipsToolAndSystemRows() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agentdeck-agy-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let first = "review where we are with the parser rewrite"
+        let second = "now write the migration for the sessions table"
+        let reply = "The migration is written and the tests pass."
+        try (try [
+            agyPrompt(first),
+            agyRow("PLANNER_RESPONSE", ["source": "MODEL", "tool_calls": [["name": "read_file"]]]),
+            agyRow("GENERIC", ["source": "MODEL", "content": "Showing lines 1-97 of the parser source file"]),
+            agyRow("SYSTEM_MESSAGE", ["source": "SYSTEM",
+                                      "content": "The following is a <SYSTEM_MESSAGE> not sent by the user."]),
+            agyRow("PLANNER_RESPONSE", ["source": "MODEL", "content": "The parser rewrite is half done."]),
+            agyPrompt(second),
+            agyRow("PLANNER_RESPONSE", ["source": "MODEL", "content": reply]),
+        ].joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
+
+        XCTAssertEqual(Transcript.opening(agent: "agy", path: url.path), first)
+        let digest = Transcript.digest(agent: "agy", path: url.path)
+        XCTAssertEqual(digest?.opening, first)
+        XCTAssertEqual(digest?.lastPrompt, second)
+        XCTAssertEqual(digest?.requests, "- \(first)\n- \(second)")
+        XCTAssertEqual(digest?.lastReply, reply)
+        XCTAssertNil(digest?.userTitle)
+    }
 }

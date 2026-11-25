@@ -84,4 +84,62 @@ final class ContextUsageTests: XCTestCase {
                                           session: HerdrAgentSession(kind: "id", value: id),
                                           cwd: "/Users/someone/repo", home: home.path), path)
     }
+
+    // MARK: - Antigravity
+
+    private func agyHome(conversation id: String, root: String = ".gemini/antigravity-cli",
+                         rows: String) throws -> (home: URL, transcript: String) {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let logs = home.appendingPathComponent("\(root)/brain/\(id)/.system_generated/logs",
+                                               isDirectory: true)
+        try fm.createDirectory(at: logs, withIntermediateDirectories: true)
+        let transcript = logs.appendingPathComponent("transcript.jsonl")
+        try rows.write(to: transcript, atomically: true, encoding: .utf8)
+        return (home, transcript.path)
+    }
+
+    func testAntigravityTranscriptIsFoundFromAnIdOrAPath() throws {
+        let id = "0a1b2c3d-1111-4222-8333-444455556666"
+        let (home, transcript) = try agyHome(conversation: id, rows: "{}\n")
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        func resolve(_ kind: String, _ value: String) -> String? {
+            ContextReader.path(agent: "agy", session: HerdrAgentSession(kind: kind, value: value),
+                               cwd: "/Users/someone/repo", home: home.path)
+        }
+        XCTAssertEqual(resolve("id", id), transcript)
+        XCTAssertEqual(resolve("path", transcript), transcript)
+        // A path to something other than the JSONL still names the conversation.
+        XCTAssertEqual(resolve("path", "\(home.path)/.gemini/antigravity-cli/conversations/\(id).db"),
+                       transcript)
+        XCTAssertNil(resolve("id", "ffffffff-1111-4222-8333-444455556666"))
+        XCTAssertNil(resolve("id", "not-a-conversation"))
+    }
+
+    func testAntigravityTranscriptIsFoundUnderTheDesktopAppRoot() throws {
+        let id = "0a1b2c3d-1111-4222-8333-777788889999"
+        let (home, transcript) = try agyHome(conversation: id, root: ".gemini/antigravity",
+                                             rows: "{}\n")
+        defer { try? FileManager.default.removeItem(at: home) }
+        XCTAssertEqual(ContextReader.agyPath(for: id, home: home.path), transcript)
+    }
+
+    func testAntigravityContextComesFromTheNewestModelStep() throws {
+        let rows = """
+            {"type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","input_tokens":24238,"cache_read_tokens":0,"output_tokens":621}
+            {"type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","input_tokens":24971,"cache_read_tokens":131655,"output_tokens":6121,"content":"done"}
+            {"type":"GENERIC","source":"MODEL","content":"tool output"}
+
+            """
+        let (home, transcript) = try agyHome(conversation: "0a1b2c3d-1111-4222-8333-000011112222",
+                                             rows: rows)
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        let use = ContextReader.read(agent: "agy", path: transcript)
+        XCTAssertEqual(use?.used, 156_626)
+        XCTAssertEqual(use?.limit, 1_000_000)
+        XCTAssertEqual(use?.percent, 16)
+        XCTAssertEqual(use?.model, "gemini-4-neon-high")
+    }
 }

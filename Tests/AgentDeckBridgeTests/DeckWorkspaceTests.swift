@@ -137,4 +137,12 @@ final class DeckWorkspaceTests: XCTestCase {
             focusedWorkspaceId: focusedWorkspaceId
         )
     }
+
+    func testALauncherCommandLineIsNotASessionTitle() {
+        XCTAssertTrue(Deck.isCommandLine("/Users/someone/.local/bin/agy-rc-loop vault"))
+        XCTAssertTrue(Deck.isCommandLine(" ~/bin/run-agent"))
+        XCTAssertFalse(Deck.isCommandLine("Fix the drag bug"))
+        XCTAssertFalse(Deck.isCommandLine("π - Trinity"))
+        XCTAssertFalse(Deck.isCommandLine(nil))
+    }
 }
