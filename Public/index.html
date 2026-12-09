@@ -957,14 +957,23 @@
   var age = document.getElementById('age');
   var bridgeState = document.getElementById('bridgeState');
   var lastMsg = 0;
-  // The deck holds three boards: one of Herdr panes, one of remote-control threads (the
-  // phone and claude.ai ones), and a mixed one, All, holding both. The mixed board is arranged
+  // The deck holds three boards: one of Herdr panes, one of Claude's remote-control
+  // threads (the phone and claude.ai ones), and a mixed one, All, holding every card.
+  // Antigravity's threads are remote too, but they have a pill of their own and stay
+  // off the Claude board. The mixed board is arranged
   // on its own, so a card has a cell on its own board and another on the mixed one, and
   // moving it on one leaves it where it was on the other. Their ids can't be mistaken
   // for a project's, which are Herdr workspace ids or repo keys.
-  var ALL_HERDR = ':herdr', ALL_RC = ':rc', ALL = ':all';
+  var ALL_HERDR = ':herdr', ALL_CLAUDE = ':rc', ALL = ':all';
   function isRemote(paneId) { return String(paneId).indexOf('rc:') === 0; }
-  function isBoard(id) { return id === ALL_HERDR || id === ALL_RC || id === ALL; }
+  function isAgyThread(paneId) { return String(paneId).indexOf('rc:agy:') === 0; }
+  function isClaudeThread(paneId) { return isRemote(paneId) && !isAgyThread(paneId); }
+  // Which run of cells a card's place is counted in. The three share one table and
+  // number their cells separately, so two cards trade places only within one.
+  function cellsOf(paneId) {
+    return isAgyThread(paneId) ? 'agy' : isRemote(paneId) ? 'claude' : 'herdr';
+  }
+  function isBoard(id) { return id === ALL_HERDR || id === ALL_CLAUDE || id === ALL; }
   // A filter by agent rather than by project: every Antigravity card, pane or thread.
   // Its conversations mostly live behind one background server and spread across
   // projects, so "what is Antigravity doing" has no project pill to answer it.
@@ -1037,7 +1046,7 @@
   // them together, so there they trade like any two cards.
   function swapSlots(dragId, targetId) {
     var map = slotsInView();
-    if (map === slots && isRemote(dragId) !== isRemote(targetId)) return;
+    if (map === slots && cellsOf(dragId) !== cellsOf(targetId)) return;
     var a = map[dragId], b = map[targetId];
     if (typeof a !== 'number' || typeof b !== 'number') return;
     map[dragId] = b; map[targetId] = a;
@@ -1073,7 +1082,7 @@
   // cards need. Slots are numbered along the flow, so scanning up from zero is a
   // top-row-down, left-to-right scan at whatever width the deck is being read at.
   // One board at a time: `map` holds its cells and `owns` says which ids in it are its
-  // cards, since the Herdr and RC boards share one table and only a board's own cells
+  // cards, since the Herdr and Claude boards share one table and only a board's own cells
   // count as taken.
   function onHerdr(id) { return !isRemote(id); }
   function onMixed() { return true; }
@@ -1229,7 +1238,7 @@
 
   // A phone thread joins the project it is working in: the deepest one whose Herdr
   // cards sit in the thread's folder or above it, or else the one named after the
-  // folder. A thread outside every project lives in RC alone.
+  // folder. A thread outside every project lives on its own board alone.
   function projectFor(a, ws) {
     // A workspace named after the thread's own folder is its project outright. Only
     // then does the folder decide: a workspace opened at that folder for another
@@ -1323,11 +1332,18 @@
 
     releaseDeadSlots(all, d.herdr && d.herdr.ok);
     herdrAgents = placeAgents(herdrAgents, slots, onHerdr);
-    rcAgents = placeAgents(rcAgents, slots, isRemote);
+    // Claude's threads and Antigravity's are placed apart, so the Claude board has no
+    // holes where an Antigravity thread would otherwise be holding a cell.
+    var claudeAgents = placeAgents(rcAgents.filter(function (a) {
+      return isClaudeThread(a.paneId);
+    }), slots, isClaudeThread);
+    rcAgents = claudeAgents.concat(placeAgents(rcAgents.filter(function (a) {
+      return isAgyThread(a.paneId);
+    }), slots, isAgyThread));
     var mixedAgents = placeAgents(all, mixedSlots, onMixed);
     pills.innerHTML = pill(ALL, 'All', tally(mixedAgents, false)) +
       pill(ALL_HERDR, 'Herdr', tally(herdrAgents, false)) +
-      pill(ALL_RC, 'RC', tally(rcAgents, false)) +
+      pill(ALL_CLAUDE, 'Claude', tally(claudeAgents, false)) +
       (agyCount ? pill(KIND_AGY, 'agy', tally(herdrAgents.concat(rcAgents).filter(isAgy), false)) : '') +
       folderIds.map(function (id) {
         return pill(id, id.slice(FOLDER.length),
@@ -1354,7 +1370,7 @@
     // order. New payloads group by repository so linked worktrees stay within one
     // project; workspaceId is the compatibility fallback for an older bridge.
     var agents = selected === ALL_HERDR ? herdrAgents
-               : selected === ALL_RC ? rcAgents
+               : selected === ALL_CLAUDE ? claudeAgents
                : selected === ALL ? mixedAgents
                : selected === KIND_AGY ? herdrAgents.concat(rcAgents).filter(isAgy)
                : isFolderPill(selected) ? herdrAgents.concat(rcAgents).filter(function (a) {

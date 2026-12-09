@@ -194,7 +194,7 @@ skipped. The transcript does not state a window, so the gauge assumes 1M for Gem
 models. The phase line and background-work chip are not parsed for Antigravity.
 Conversations run by the background `agy remote-control serve` process have no Herdr pane.
 With `AGENTDECK_AGY_THREADS` set they are read from Antigravity's own summary table and
-shown as threads on the RC board, each opening in the web view when tapped; the reasoning
+shown as threads on All and under the agy pill, each opening in the web view when tapped; the reasoning
 and the address format are at the top of `AntigravityThreads.swift`. A conversation a
 Herdr pane is running keeps its pane card and gets no second one. The desktop app's
 conversations are not shown.
@@ -232,7 +232,7 @@ size and mtime.
   pane or workspace in the last Herdr snapshot and look like one (short, printable, not a
   flag) before it reaches `herdr` argv, and `/api/tab` is paced to one a second.
 - Card arrangement is per-device `localStorage`, a paneId → cell map per board:
-  `agentdeck.slots` holds the Herdr and RC boards, which number their cells separately,
+  `agentdeck.slots` holds the Herdr and Claude boards (and Antigravity's threads), each numbering its cells separately,
   and `agentdeck.mixedSlots` holds All, so a card's place there is independent of
   its place on its own board. The map is keyed by `paneId`, and pane ids do not survive a Herdr restart — sessions do, panes
   don't. A Herdr restart scrambles a saved layout. Keying on session id would survive it,
@@ -249,6 +249,6 @@ size and mtime.
 - Filtering to a project packs the cards up instead of showing the other projects' empty
   cells. A drag there trades two cards' slots on their own board, and only between two
   cards of the same kind; you can only place a card into free space from **Herdr**,
-  **RC** or **All**.
+  **Claude** or **All**.
 - The **ask** row is model judgement about whether a reply is waiting on you, and it
   does not feed the pills — only Herdr's own blocked state does.

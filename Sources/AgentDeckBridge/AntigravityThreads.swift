@@ -12,7 +12,7 @@ import SQLite3
 // What it does keep is a summary table, `conversation_summaries.db`, with a row per
 // conversation: its id, Antigravity's own title for it, the folder it works in, whether a
 // turn is running, and when it last changed. With AGENTDECK_AGY_THREADS set, each
-// conversation that has not been archived becomes a card on the RC board, read from that table and from the same
+// conversation that has not been archived becomes a thread card on the deck (All and the agy pill), read from that table and from the same
 // transcript an `agy` pane's card reads. Tapping one opens the conversation in the web
 // view, since there is no pane to focus.
 //

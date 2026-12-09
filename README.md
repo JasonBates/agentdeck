@@ -29,7 +29,7 @@ from Omarchy/Quickshell to macOS.
   agent's own phase line, context-window fill, background shells and subagents still
   running, and whether the reply landed since you last looked.
 - Three boards: **All** for every card, which is where the deck opens, **Herdr** for
-  panes and **RC** for remote-control threads. Each keeps its own arrangement per device,
+  panes and **Claude** for Claude's remote-control threads. Each keeps its own arrangement per device,
   so a card can sit in one place on All and another on its own board; long-press and drag
   to arrange. Project pills filter across both, with a thread under the project it is
   working in. **+** opens a new Herdr tab in the selected project.
@@ -68,7 +68,7 @@ dashboards do, because that is where the useful signal is.
   archived) and the installation id in `antigravity_state.pbtxt`. Conversations behind
   `agy remote-control serve` that have not been archived (or, with
   `AGENTDECK_AGY_RECENT_HOURS` set, are running or changed within that many hours) become cards
-  on the RC board; tapping one opens it at antigravity.google.com in the browser of the
+  on All and under the **agy** pill; tapping one opens it at antigravity.google.com in the browser of the
   Mac whose deck was tapped. Taps do nothing unless `AGENTDECK_AGY_WEB_ACCOUNT` gives the
   email of the Google account the Antigravity server is signed in with; the link names
   that account, so it does not depend on the order of accounts in a browser. `AGENTDECK_AGY_BROWSER` names a
