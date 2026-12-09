@@ -48,13 +48,13 @@ final class AntigravityThreadsTests: XCTestCase {
         XCTAssertNil(AgyThread.cwd(workspaceURIs: #"["https://example.com/x"]"#))
     }
 
-    private func makeDatabase(_ rows: [String]) throws -> URL {
+    private func makeDatabase(_ rows: [String], wal: Bool = false) throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("agy-\(UUID().uuidString).db")
         var db: OpaquePointer?
         XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
         defer { sqlite3_close(db) }
-        let sql = """
+        let sql = (wal ? "PRAGMA journal_mode=WAL;" : "") + """
             CREATE TABLE conversation_summaries (conversation_id text, title text, workspace_uris text,
               project_id text, status text, last_modified_time datetime, app_data_dir text,
               killed integer, nesting_depth integer, parent_conversation_id text);
@@ -92,6 +92,26 @@ final class AntigravityThreadsTests: XCTestCase {
                        [id(1), id(2), id(3)])
         // Unreadable is not the same as empty: the caller keeps what it had.
         XCTAssertNil(AgyThread.read(database: "/nonexistent/x.db", recentHours: 6))
+    }
+
+    /// The server writes the table in WAL mode and removes the log when it closes it. A
+    /// plain read-only open of what is left fails, which once emptied the deck of every
+    /// Antigravity card after a bridge restart.
+    func testReadsATableWhoseLogTheServerHasClosed() throws {
+        let id = "aaaaaaaa-0000-4000-8000-000000000001"
+        let url = try makeDatabase([
+            "'\(id)','Title','[\"file:///Users/someone/repo\"]','p','CASCADE_RUN_STATUS_IDLE',"
+                + "strftime('%Y-%m-%d %H:%M:%f+00:00','now'),'antigravity-cli',0,0,''"
+        ], wal: true)
+        defer { try? FileManager.default.removeItem(at: url) }
+        // The system SQLite leaves the log behind on close where the server's does not.
+        for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+        var plain: OpaquePointer?
+        sqlite3_open_v2(url.path, &plain, SQLITE_OPEN_READONLY, nil)
+        XCTAssertNotEqual(sqlite3_exec(plain, "SELECT count(*) FROM conversation_summaries", nil, nil, nil),
+                          SQLITE_OK, "a plain read-only open is expected to fail here")
+        sqlite3_close(plain)
+        XCTAssertEqual(AgyThread.read(database: url.path, recentHours: 0)?.map(\.conversationId), [id])
     }
 
     func testThreadsBecomeAgentsUnlessAPaneAlreadyRunsThem() throws {

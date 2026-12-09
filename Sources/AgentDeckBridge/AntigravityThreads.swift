@@ -171,9 +171,27 @@ struct AgyThread: Equatable {
     /// while it writes), which is not the same as there being no conversations: the
     /// caller keeps what it had, or every card would blink out and a tap in that moment
     /// would land on a card the bridge no longer knew.
+    ///
+    /// When the server has closed the table cleanly it takes the log and its index away
+    /// with it, and a read-only connection can neither find the index nor create one, so
+    /// the query fails although the file is whole. With no log on disk there is nothing
+    /// an immutable open could miss, so that is the one case it is used for. Without it
+    /// a bridge started while the server sat idle showed no conversations at all.
     static func read(database path: String, recentHours: Double) -> [AgyThread]? {
+        if let found = query(path, flags: SQLITE_OPEN_READONLY, recentHours: recentHours) {
+            return found
+        }
+        guard FileManager.default.fileExists(atPath: path),
+              !FileManager.default.fileExists(atPath: path + "-wal"),
+              let escaped = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
+        else { return nil }
+        return query("file:\(escaped)?immutable=1", flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_URI,
+                     recentHours: recentHours)
+    }
+
+    private static func query(_ name: String, flags: Int32, recentHours: Double) -> [AgyThread]? {
         var db: OpaquePointer?
-        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+        guard sqlite3_open_v2(name, &db, flags, nil) == SQLITE_OK else {
             sqlite3_close(db)
             return nil
         }
