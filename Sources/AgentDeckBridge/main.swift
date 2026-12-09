@@ -82,6 +82,9 @@ let remoteWorkspace = env["AGENTDECK_REMOTE_WORKSPACE"]
     .map { $0.trimmingCharacters(in: .whitespaces) }
     .flatMap { $0.isEmpty ? nil : $0 }
 let remoteThreads: RemoteThreads? = remoteWorkspace == nil ? nil : RemoteThreads()
+// Folders that get a pill of their own, named after the folder, colon-separated.
+// See FolderPills.swift.
+let folderPills = FolderPills(env["AGENTDECK_FOLDER_PILLS"])
 // Conversations behind Antigravity's background remote-control server, as cards in the
 // same workspace. Off unless AGENTDECK_AGY_THREADS is set. A conversation stays on the
 // deck until it is archived; AGENTDECK_AGY_RECENT_HOURS, if set above zero, also drops
@@ -316,8 +319,10 @@ func runTick() {
                                              threads: agyThreads.current(),
                                              opened: agyThreads.isOpen)
             }
-            payload = Deck.payload(from: snap, herdrDetail: "herdr \(snap.version)",
-                                   source: src, summariser: summariser, events: eventStatus)
+            var built = Deck.payload(from: snap, herdrDetail: "herdr \(snap.version)",
+                                     source: src, summariser: summariser, events: eventStatus)
+            folderPills.mark(&built.agents)
+            payload = built
             tabTitleSync?.reconcile(snapshot: snap, deckAgents: payload.agents)
             panes = Set(snap.agents.map(\.paneId))
             workspaces = Set(snap.workspaces.map(\.workspaceId))

@@ -958,7 +958,7 @@
   var bridgeState = document.getElementById('bridgeState');
   var lastMsg = 0;
   // The deck holds three boards: one of Herdr panes, one of remote-control threads (the
-  // phone and claude.ai ones), and a mixed one holding both. The mixed board is arranged
+  // phone and claude.ai ones), and a mixed one, All, holding both. The mixed board is arranged
   // on its own, so a card has a cell on its own board and another on the mixed one, and
   // moving it on one leaves it where it was on the other. Their ids can't be mistaken
   // for a project's, which are Herdr workspace ids or repo keys.
@@ -970,7 +970,16 @@
   // projects, so "what is Antigravity doing" has no project pill to answer it.
   var KIND_AGY = ':agy';
   function isAgy(a) { return a.kind === 'agy'; }
-  var selected = ALL_HERDR;   // which pill is filtering the grid
+  // A filter by folder: every card, of any agent, working in or below a folder the
+  // bridge was told to give a pill (a notes vault, say, which is no repository and so
+  // gets no project pill). The bridge names the folder on each such card; one that
+  // predates the setting names none, and no such pill appears.
+  var FOLDER = ':folder:';
+  function isFolderPill(id) { return String(id).indexOf(FOLDER) === 0; }
+  function inFolder(a, id) { return !!a.folder && FOLDER + a.folder === id; }
+  // Opens on everything. The Herdr board alone is empty whenever the only sessions
+  // running are phone threads, and an empty deck reads as a broken one.
+  var selected = ALL;         // which pill is filtering the grid
   var last = null;        // last payload, so a pill tap can re-render without waiting
   var newTabWorkspaceId = null;
   var creatingTab = false;
@@ -1284,9 +1293,18 @@
 
     // A project can disappear while filtered to it; fall back rather than blank out.
     var agyCount = all.filter(isAgy).length;
-    if (!isBoard(selected) && !(selected === KIND_AGY && agyCount) && !ws.some(function (w) {
+    var folderIds = [];
+    all.forEach(function (a) {
+      if (a.folder && folderIds.indexOf(FOLDER + a.folder) < 0) folderIds.push(FOLDER + a.folder);
+    });
+    folderIds.sort();
+    // A project of the same name would be a second pill reading the same word and
+    // holding a subset of the same cards, so the folder's pill stands in for it.
+    ws = ws.filter(function (w) { return folderIds.indexOf(FOLDER + w.label) < 0; });
+    if (!isBoard(selected) && !(selected === KIND_AGY && agyCount) &&
+        folderIds.indexOf(selected) < 0 && !ws.some(function (w) {
       return w.id === selected;
-    })) selected = ALL_HERDR;
+    })) selected = ALL;
 
     function pill(id, label, w) {
       var cls = 'pill';
@@ -1307,10 +1325,16 @@
     herdrAgents = placeAgents(herdrAgents, slots, onHerdr);
     rcAgents = placeAgents(rcAgents, slots, isRemote);
     var mixedAgents = placeAgents(all, mixedSlots, onMixed);
-    pills.innerHTML = pill(ALL, 'Herdr+RC', tally(mixedAgents, false)) +
+    pills.innerHTML = pill(ALL, 'All', tally(mixedAgents, false)) +
       pill(ALL_HERDR, 'Herdr', tally(herdrAgents, false)) +
       pill(ALL_RC, 'RC', tally(rcAgents, false)) +
       (agyCount ? pill(KIND_AGY, 'agy', tally(herdrAgents.concat(rcAgents).filter(isAgy), false)) : '') +
+      folderIds.map(function (id) {
+        return pill(id, id.slice(FOLDER.length),
+                    tally(herdrAgents.concat(rcAgents).filter(function (a) {
+                      return inFolder(a, id);
+                    }), false));
+      }).join('') +
       ws.map(function (w) {
         return pill(w.id, w.label, tally(herdrAgents.concat(rcAgents).filter(function (a) {
           return inProject(a, w.id);
@@ -1319,7 +1343,7 @@
 
     var selectedWorkspace = ws.find(function (w) { return w.id === selected; });
     newTabWorkspaceId = selectedWorkspace ? selectedWorkspace.newTabWorkspaceId : null;
-    newTabAction.hidden = isBoard(selected) || selected === KIND_AGY;
+    newTabAction.hidden = isBoard(selected) || selected === KIND_AGY || isFolderPill(selected);
     newTabAction.disabled = creatingTab || !newTabWorkspaceId || !(d.herdr && d.herdr.ok);
     newTabAction.setAttribute('aria-label', selectedWorkspace
       ? 'Create a new tab in ' + selectedWorkspace.label
@@ -1333,6 +1357,9 @@
                : selected === ALL_RC ? rcAgents
                : selected === ALL ? mixedAgents
                : selected === KIND_AGY ? herdrAgents.concat(rcAgents).filter(isAgy)
+               : isFolderPill(selected) ? herdrAgents.concat(rcAgents).filter(function (a) {
+                   return inFolder(a, selected);
+                 })
                : herdrAgents.concat(rcAgents).filter(function (a) {
                    return inProject(a, selected);
                  });

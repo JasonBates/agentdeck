@@ -70,6 +70,9 @@ struct DeckAgent: Encodable {
     var background: String?
     var activity: String?       // one clause from the local model
     var context: ContextUse?    // context-window fill; claude, pi and codex all report it
+    /// Name of the folder from AGENTDECK_FOLDER_PILLS this card is working in, if any.
+    /// Absent otherwise, so the payload is unchanged when the setting is unused.
+    var folder: String? = nil
 }
 
 struct CapacityFeed: Encodable {

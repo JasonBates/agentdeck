@@ -28,11 +28,14 @@ from Omarchy/Quickshell to macOS.
 - Per card: a stable session title, the step now underway, the latest outcome, the
   agent's own phase line, context-window fill, background shells and subagents still
   running, and whether the reply landed since you last looked.
-- Three boards: **Herdr** for panes, **RC** for remote-control threads, and **Herdr+RC**
-  for both. Each keeps its own arrangement per device, so a card can sit in one place on
-  Herdr+RC and another on its own board; long-press and drag to arrange. Project pills
-  filter across both, with a thread under the project it is working in. **+** opens a
-  new Herdr tab in the selected project.
+- Three boards: **All** for every card, which is where the deck opens, **Herdr** for
+  panes and **RC** for remote-control threads. Each keeps its own arrangement per device,
+  so a card can sit in one place on All and another on its own board; long-press and drag
+  to arrange. Project pills filter across both, with a thread under the project it is
+  working in. **+** opens a new Herdr tab in the selected project.
+- A pill for a folder that is not a repository, such as a notes vault, if you name it in
+  `AGENTDECK_FOLDER_PILLS`: every card, of any agent and on either board, working in or
+  below that folder, under the folder's own name.
 - An accepted title also becomes the Herdr tab label, so the sidebar and the deck agree.
   A Claude session renamed with `/rename` keeps that name as its title; the model then
   writes only the subtitle and outcome. `/rename auto` hands the title back to the model.
@@ -245,6 +248,7 @@ not be repeated; set it to an empty string to clear it.
 | `AGENTDECK_NAMES` | | `all` | `all`: the model names every card; `fallback`: only cards whose Herdr title is generic (pi, Codex) |
 | `AGENTDECK_TAB_TITLES` | | `on` | write accepted titles into Herdr tab labels; `off` keeps labels manual |
 | `AGENTDECK_REMOTE_WORKSPACE` | | none | label of the Herdr workspace running `claude remote-control` servers; its server cards are replaced by one card per phone or claude.ai thread, and tapping one opens the thread in the Claude desktop app, or on claude.ai/code in the desktop browser if the app isn't installed |
+| `AGENTDECK_FOLDER_PILLS` | | none | folders, colon-separated, that get a pill of their own named after the folder (a notes vault, say); it shows every card working in or below the folder, whichever agent runs it; `~` is expanded and case is ignored |
 | `AGENTDECK_PUBLIC_HOST` | | none | hostname a TLS proxy presents the bridge as |
 | `AGENTDECK_ALLOWED_ORIGINS` | | none | further `scheme://host[:port]` origins to answer for, comma-separated |
 | `AGENTDECK_PUBLIC` | | package `Public/` | directory containing `index.html` |
