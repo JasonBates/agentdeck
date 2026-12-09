@@ -132,6 +132,8 @@ enum Deck {
     static let sampler = SystemSampler()
     nonisolated(unsafe) static var localModel: LocalModelMonitor?
     /// Last parsed phase per pane. Only touched from the single poll queue.
+    /// Each card's transcript file from the last payload built, for the folder pills.
+    nonisolated(unsafe) static var transcripts: [String: String] = [:]
     nonisolated(unsafe) static var phaseCache: [String: Phase?] = [:]
     /// Last background-work summary per pane, same contract as phaseCache.
     nonisolated(unsafe) static var backgroundCache: [String: String?] = [:]
@@ -188,6 +190,7 @@ enum Deck {
         // Transcript paths the live panes read, collected as they are resolved so the
         // cache pruning below doesn't resolve them all a second time.
         var livePaths = Set<String>()
+        var paneTranscripts: [String: String] = [:]
         let agents: [DeckAgent] = snap.agents.map { a in
             let ws = wsById[a.workspaceId]
             let tab = tabById[a.tabId]
@@ -267,6 +270,7 @@ enum Deck {
             var digest: TranscriptDigest?
             if let transcript {
                 livePaths.insert(transcript)
+                paneTranscripts[a.paneId] = transcript
                 digest = Transcript.digest(agent: a.agent, path: transcript)
             }
             if wantsName, let summariser, let digest {
@@ -341,6 +345,8 @@ enum Deck {
         Transcript.retain(paths: livePaths)
         ContextReader.retain(paths: livePaths)
         JSONL.retain(paths: livePaths)
+        FolderActivity.retain(paths: livePaths)
+        Deck.transcripts = paneTranscripts
 
         // No sorting, deliberately. Any server-side ordering rule moves a card exactly
         // when you're looking at it — on focus, on starting work. Herdr's own order is

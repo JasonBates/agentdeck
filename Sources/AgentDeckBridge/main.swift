@@ -321,7 +321,7 @@ func runTick() {
             }
             var built = Deck.payload(from: snap, herdrDetail: "herdr \(snap.version)",
                                      source: src, summariser: summariser, events: eventStatus)
-            folderPills.mark(&built.agents)
+            folderPills.mark(&built.agents) { Deck.transcripts[$0] }
             payload = built
             tabTitleSync?.reconcile(snapshot: snap, deckAgents: payload.agents)
             panes = Set(snap.agents.map(\.paneId))
