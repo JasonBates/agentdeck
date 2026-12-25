@@ -3,10 +3,10 @@
 Issues and pull requests are welcome. Before opening a PR:
 
 ```bash
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
-python3 -m unittest Tests/Installer/test_configure_herdr.py
-bash -n Scripts/install.sh Scripts/setup Scripts/preview
+Scripts/test
 ```
+
+GitHub only runs the script checks. The maintainer runs the Swift build and tests on a Mac before merging.
 
 Never commit real transcripts, prompts, replies, session or pane IDs, hostnames, or paths
 under your home directory. Test fixtures are synthetic. The evaluation corpus under

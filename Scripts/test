@@ -1,0 +1,11 @@
+#!/bin/bash
+# Every check for this repository. Run it directly, or run `mac-check` to test a commit in a clean copy.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [ -z "${DEVELOPER_DIR:-}" ] && [ -d /Applications/Xcode.app ]; then
+    export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+fi
+bash -n Scripts/install.sh Scripts/setup Scripts/preview
+python3 -m unittest discover -s Tests/Installer
+swift build
+swift test
