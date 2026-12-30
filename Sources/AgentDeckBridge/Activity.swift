@@ -218,9 +218,9 @@ enum BackgroundLine {
 /// Generates short activity labels with Ollama. Everything about this is defensive:
 /// the dashboard must never block, stall, or stampede the model.
 ///
-///  - Only working agents are summarised; idle ones keep their terminal title.
+///  - Screen activity is for working agents. Transcript headings also cover idle cards.
 ///  - A screen whose text hasn't changed is never re-sent.
-///  - One request in flight at a time, globally.
+///  - One job per card. A Glimmer backlog can use up to four slots.
 ///  - Per-pane cooldown, so a chatty agent can't monopolise the model.
 ///  - Every failure is silent and simply leaves the previous label in place.
 final class Summariser {
@@ -230,11 +230,39 @@ final class Summariser {
         var updated: Date
     }
 
-    private let queue = DispatchQueue(label: "agentdeck.summarise")
+    private enum Job {
+        case activity(String)
+        case status(TranscriptDigest)
+        case title(TranscriptDigest)
+        case subtitle(TranscriptDigest)
+
+        var isStatus: Bool {
+            if case .status = self { return true }
+            return false
+        }
+    }
+
+    // Guarded by lock. A cancelled call owns its slot until its callback has
+    // unwound. This also covers the race before the URL task is registered.
+    private final class Run {
+        let job: Job
+        var task: URLSessionDataTask?
+        var superseded = false
+        init(_ job: Job) { self.job = job }
+        func cancel() {
+            superseded = true
+            task?.cancel()
+        }
+    }
+    private var active: [String: Run] = [:]
+    private var latest: [String: TranscriptDigest] = [:]
+
+    private let queue = DispatchQueue(label: "agentdeck.summarise", attributes: .concurrent)
     private let lock = NSLock()
     private var cache: [String: Entry] = [:]
     private var names: [String: Entry] = [:]
-    private var inFlight = false
+    private var scheduler: CardScheduler<Job>
+    private let glimmerTimeout: TimeInterval
 
     let model: String
     /// Defaults to `model`; --title-model splits them. Titles regenerate once every few
@@ -243,6 +271,8 @@ final class Summariser {
     /// so the split is an option rather than the arrangement in use.
     let titleModel: String
     let modelMonitor: LocalModelMonitor?
+    private let session: URLSession
+    private let record: (HeadingRecord) -> Void
     let cooldown: TimeInterval
     let endpoint: URL
     /// Context window requested from Ollama. Ollama keeps one runner per weights file and
@@ -252,9 +282,17 @@ final class Summariser {
 
     init(model: String, titleModel: String? = nil, cooldown: TimeInterval = 20,
          endpoint: String = "http://127.0.0.1:11434", numCtx: Int = 4096,
-         modelMonitor: LocalModelMonitor? = nil) {
+         modelMonitor: LocalModelMonitor? = nil, session: URLSession = .shared,
+         record: @escaping (HeadingRecord) -> Void = HeadingLog.record) {
+        self.session = session
+        self.record = record
         self.model = model
         self.titleModel = titleModel ?? model
+        // Only this single-model setup was benchmarked. Avoid loading different
+        // models concurrently when a separate title model is configured.
+        let adaptive = Self.isGlimmer(model) && self.titleModel == model
+        scheduler = CardScheduler(adaptive: adaptive)
+        glimmerTimeout = adaptive ? 90 : 45
         self.numCtx = numCtx
         self.cooldown = cooldown
         self.endpoint = URL(string: endpoint + "/api/chat")!
@@ -270,36 +308,29 @@ final class Summariser {
     func consider(pane: String, screen: String) {
         let hash = screen.hashValue
 
-        lock.lock()
+        lock.lock(); defer { lock.unlock() }
+        guard !scheduler.isRunning(pane) else { return }
+        if let pending = scheduler.pending(pane) {
+            guard case .activity = pending else { return }
+        }
         let entry = cache[pane]
         let fresh = entry?.screenHash == hash
         let cooling = entry.map { Date().timeIntervalSince($0.updated) < cooldown } ?? false
-        let busy = inFlight
-        if fresh || cooling || busy { lock.unlock(); return }
-        inFlight = true
-        lock.unlock()
-
-        queue.async { [weak self] in
-            guard let self else { return }
-            let result = self.generate(screen: screen, pane: pane)
-            self.lock.lock()
-            self.inFlight = false
-            if let label = result {
-                self.cache[pane] = Entry(label: label, screenHash: hash, updated: Date())
-            } else {
-                // Record the attempt so a failing model isn't retried every tick.
-                var e = self.cache[pane] ?? Entry(label: "", screenHash: hash, updated: Date())
-                e.updated = Date()
-                e.screenHash = hash
-                self.cache[pane] = e
-            }
-            self.lock.unlock()
+        guard !fresh && !cooling else {
+            scheduler.cancelPending(pane)
+            return
         }
+        scheduler.offer(.activity(screen), for: pane)
+        drainLocked()
     }
 
     /// Drop panes that no longer exist so the caches can't grow without bound.
     func retain(panes: Set<String>) {
         lock.lock(); defer { lock.unlock() }
+        scheduler.retain(panes)
+        for (pane, run) in active where !panes.contains(pane) { run.cancel() }
+        latest = latest.filter { panes.contains($0.key) }
+        logContext = logContext.filter { panes.contains($0.key) }
         cache = cache.filter { panes.contains($0.key) }
         names = names.filter { panes.contains($0.key) }
         subtitles = subtitles.filter { panes.contains($0.key) }
@@ -330,7 +361,7 @@ final class Summariser {
     /// Panes whose `names` entry is the user's own, not the model's.
     private var pinned: Set<String> = []
 
-    let titleEvery = 8
+    let titleEvery = 16
 
     /// How many prompts to wait before re-titling, given how many have been seen.
     ///
@@ -346,7 +377,7 @@ final class Summariser {
     /// so pi and codex sessions improve exactly as Claude's do — no agent special-cased.
     func titleInterval(promptsSeen count: Int) -> Int {
         if count < 4 { return 1 }
-        if count < 12 { return 3 }
+        if count < 12 { return 5 }
         return titleEvery
     }
 
@@ -373,91 +404,99 @@ final class Summariser {
     /// Transcript-driven, so it works for idle agents too — which is what finally gives
     /// pi and codex real titles instead of a tab label.
     func considerNames(pane: String, digest: TranscriptDigest) {
-        let key = digest.lastPromptKey
-
-        lock.lock()
-        if inFlight { lock.unlock(); return }
-
-        let seen = promptsSeen[pane] ?? 0
-        let isNewPrompt = subtitles[pane]?.screenHash != key
-        let count = isNewPrompt ? seen + 1 : seen
-        if isNewPrompt { promptsSeen[pane] = count }
-
-        // A new prompt makes the previous outcome wrong: it describes work you have
-        // already moved past. Clear it and leave the card without an outcome until the
-        // agent actually replies, rather than showing a stale "the work is complete".
-        if isNewPrompt { states[pane] = nil }
-
-        // A title that fails to generate leaves an empty entry behind, and that entry
-        // used to be permanent: it is non-nil, so the "never titled" test stopped
-        // firing, and the interval below counts real user requests — which a session
-        // whose every prompt is filtered out never accumulates. One `/goal` session sat
-        // under Herdr's fallback title for its whole life on exactly that path. An empty
-        // title is retried on the same cooldown the activity label uses, so a model that
-        // is simply down still can't be hammered.
-        // A name the user chose stands in for the model's, so subtitles are still written
-        // against it and nothing is spent generating a title that would not be shown.
-        // Released with `/rename auto`: drop the user's name so a title is generated now
-        // rather than at the next interval.
+        lock.lock(); defer { lock.unlock() }
+        let previous = latest[pane]
+        let newPrompt = previous?.lastPromptKey != digest.lastPromptKey
+        let newReply = digest.replyAfterPrompt && !digest.lastReply.isEmpty &&
+            (previous?.lastReplyKey != digest.lastReplyKey || previous?.replyAfterPrompt != true)
+        let renamed = previous?.userTitle != digest.userTitle
+        latest[pane] = digest
+        if newPrompt {
+            promptsSeen[pane, default: 0] += 1
+            states[pane] = nil
+        }
         if let title = digest.userTitle {
             names[pane] = Entry(label: title, screenHash: 0, updated: Date())
             pinned.insert(pane)
         } else if pinned.remove(pane) != nil {
             names[pane] = nil
         }
-        let named = names[pane]
-        let needsTitle = digest.userTitle != nil ? false
-            : (named?.label.isEmpty ?? true)
-            ? named.map { Date().timeIntervalSince($0.updated) >= cooldown } ?? true
-            : (count - (titleAt[pane] ?? 0)) >= titleInterval(promptsSeen: count)
-        let needsSubtitle = isNewPrompt
-        // Keyed on the reply itself, so this regenerates exactly when a turn completes.
-        let needsState = !digest.lastReply.isEmpty
-            && states[pane]?.screenHash != digest.lastReplyKey
-        guard needsTitle || needsSubtitle || needsState else { lock.unlock(); return }
-        inFlight = true
-        if needsTitle { titleAt[pane] = count }
-        lock.unlock()
 
-        queue.async { [weak self] in
-            guard let self else { return }
-            var newTitle: String?
-            var newSubtitle: String?
-            var newState: String?
-            if needsState { newState = self.generateState(digest, pane: pane, promptsSeen: count) }
-            if needsTitle { newTitle = self.generateTitle(digest, pane: pane, promptsSeen: count) }
-            if needsSubtitle {
-                // Hand the model the current title so it can say something *else*.
-                // Without it, subtitles just paraphrase the title back.
-                newSubtitle = self.generateSubtitle(digest, title: newTitle ?? self.name(for: pane),
-                                                   pane: pane, promptsSeen: count)
+        if let run = active[pane] {
+            // A poll with the same message must never restart an inference.
+            // Interrupted metadata will be reconsidered after the new status.
+            if newPrompt || newReply || (renamed && !run.job.isStatus) {
+                run.cancel()
             }
-
-            self.lock.lock()
-            self.inFlight = false
-            if needsTitle {
-                var e = self.names[pane] ?? Entry(label: "", screenHash: 0, updated: Date())
-                e.updated = Date()
-                if let t = newTitle { e.label = t }   // keep the old one on failure
-                self.names[pane] = e
-            }
-            if needsSubtitle {
-                var e = self.subtitles[pane] ?? Entry(label: "", screenHash: key, updated: Date())
-                e.screenHash = key
-                e.updated = Date()
-                if let s = newSubtitle { e.label = s }
-                self.subtitles[pane] = e
-            }
-            if needsState {
-                var e = self.states[pane]
-                    ?? Entry(label: "", screenHash: digest.lastReplyKey, updated: Date())
-                e.screenHash = digest.lastReplyKey
-                e.updated = Date()
-                if let s = newState { e.label = s }
-                self.states[pane] = e
-            }
-            self.lock.unlock()
+            return
         }
+        planLocked(pane)
+        drainLocked()
+    }
+
+    /// Only one field is planned at a time, from the latest observed transcript.
+    /// Cancelled fields never advance their keys or the title refresh counter.
+    private func planLocked(_ pane: String) {
+        guard let d = latest[pane] else { return }
+        let count = promptsSeen[pane] ?? 0
+        let named = names[pane]
+        let needsTitle = d.userTitle == nil && ((named?.label.isEmpty ?? true)
+            ? named.map { Date().timeIntervalSince($0.updated) >= cooldown } ?? true
+            : count - (titleAt[pane] ?? 0) >= titleInterval(promptsSeen: count))
+        if d.replyAfterPrompt && !d.lastReply.isEmpty && states[pane]?.screenHash != d.lastReplyKey {
+            scheduler.offer(.status(d), for: pane)
+        } else if needsTitle {
+            scheduler.offer(.title(d), for: pane)
+        } else if subtitles[pane]?.screenHash != d.lastPromptKey {
+            scheduler.offer(.subtitle(d), for: pane)
+        } else if let pending = scheduler.pending(pane) {
+            if case .activity = pending { return }
+            scheduler.cancelPending(pane)
+        }
+    }
+
+    private func drainLocked() {
+        while let (pane, job) = scheduler.next(prioritizing: { $0.isStatus }) {
+            let run = Run(job)
+            active[pane] = run
+            let count = promptsSeen[pane] ?? 0
+            queue.async { [weak self] in
+                self?.perform(run, pane: pane, count: count)
+            }
+        }
+    }
+
+    private func perform(_ run: Run, pane: String, count: Int) {
+        let result: String?
+        switch run.job {
+        case let .activity(screen):
+            result = generate(screen: screen, pane: pane)
+        case let .status(d):
+            result = generateState(d, pane: pane, promptsSeen: count)
+        case let .title(d):
+            result = generateTitle(d, pane: pane, promptsSeen: count)
+        case let .subtitle(d):
+            result = generateSubtitle(d, title: name(for: pane), pane: pane, promptsSeen: count)
+        }
+
+        lock.lock(); defer { lock.unlock() }
+        if scheduler.isCurrent(pane) && !run.superseded {
+            func entry(_ old: Entry?, _ key: Int) -> Entry {
+                Entry(label: result ?? old?.label ?? "", screenHash: key, updated: Date())
+            }
+            switch run.job {
+            case let .activity(screen): cache[pane] = entry(cache[pane], screen.hashValue)
+            case let .status(d): states[pane] = entry(nil, d.lastReplyKey)
+            case .title:
+                names[pane] = entry(names[pane], 0)
+                titleAt[pane] = count
+            case let .subtitle(d): subtitles[pane] = entry(subtitles[pane], d.lastPromptKey)
+            }
+        }
+        active[pane] = nil
+        scheduler.finish(pane)
+        planLocked(pane)
+        drainLocked()
     }
 
     /// The job where the prompt has to name a decision rather than state a preference.
@@ -512,7 +551,7 @@ final class Summariser {
         else { return nil }
         guard Self.namesWork(s) else {
             Self.debug("rejected title: describes the assistant's reply — \(s)")
-            HeadingLog.record(HeadingRecord(
+            record(HeadingRecord(
                 ts: HeadingLog.stamp(), pane: pane, session: nil, agent: "?",
                 kind: "title", model: titleModel, promptsSeen: promptsSeen, ms: 0,
                 accepted: false, reason: "assistant-action", text: s))
@@ -599,7 +638,7 @@ final class Summariser {
         else { return nil }
         guard Self.namesWork(s) else {
             Self.debug("rejected subtitle: describes the assistant's reply — \(s)")
-            HeadingLog.record(HeadingRecord(
+            record(HeadingRecord(
                 ts: HeadingLog.stamp(), pane: pane, session: nil, agent: "?",
                 kind: "subtitle", model: model, promptsSeen: promptsSeen, ms: 0,
                 accepted: false, reason: "assistant-action", text: s))
@@ -609,7 +648,7 @@ final class Summariser {
         // "<title> is being developed now". A redundant subtitle is worse than none.
         guard Self.distinct(s, from: title) else {
             Self.debug("rejected subtitle: too close to title — \(s)")
-            HeadingLog.record(HeadingRecord(
+            record(HeadingRecord(
                 ts: HeadingLog.stamp(), pane: pane, session: nil, agent: "?",
                 kind: "subtitle", model: model, promptsSeen: promptsSeen, ms: 0,
                 accepted: false, reason: "too-close-to-title", text: s))
@@ -625,7 +664,7 @@ final class Summariser {
     /// as "The agent identified five pending tasks…" followed by "No decisions are
     /// pending" — 73% of outcomes in the log carried a sentence that said nothing, and
     /// 47% opened by naming the agent. Labelled clauses with the user's own request as
-    /// context are shorter, land on the card as three scannable rows, and make the open
+    /// context are shorter, let the card show just the priority line, and make the open
     /// question a field the deck can show on its own rather than prose it has to hope
     /// you read to the end of.
     private func generateState(_ d: TranscriptDigest, pane: String,
@@ -764,25 +803,26 @@ final class Summariser {
         return call(prompt: prompt, maxTokens: 24, kind: "activity", pane: pane)
     }
 
-    /// Logs every generation, kept or discarded. `kind` and `pane` are optional so the
-    /// activity path (which has no transcript) can log too.
-    private func call(prompt: String, maxTokens: Int, model overrideModel: String? = nil,
-                      maxChars: Int = 90, multiline: Bool = false,
-                      kind: String = "?", pane: String = "?", promptsSeen: Int = 0) -> String? {
+    static func isGlimmer(_ model: String) -> Bool {
+        model.split(separator: "/").last?.split(separator: ":").first == "muse-glimmer-1.5"
+    }
+
+    func chatRequest(prompt: String, maxTokens: Int, model overrideModel: String? = nil) -> URLRequest? {
+        let selected = overrideModel ?? model
+        // Glimmer 1.5 still reasons with think=false. Ollama counts those tokens
+        // against num_predict, so reserve space before the short visible answer.
+        let glimmer = Self.isGlimmer(selected)
+        let thinking: Any = glimmer ? "low" : false
         let body: [String: Any] = [
-            "model": overrideModel ?? model,
-            // /api/chat, not /api/generate: it applies each model's own chat
-            // template, and `think: false` is required for Gemma 4, which is a
-            // thinking model by default and otherwise spends the whole token
-            // budget on a reasoning block and returns empty content.
+            "model": selected,
             "messages": [["role": "user", "content": prompt]],
-            "think": false,
+            "think": thinking,
             "stream": false,
             // Keeps the model resident: cold load is ~14s, warm is 0.2–3.5s.
             "keep_alive": "30m",
             "options": [
                 "temperature": 0.1,
-                "num_predict": maxTokens,
+                "num_predict": maxTokens + (glimmer ? 512 : 0),
                 // Ollama otherwise allocates the model's full declared window —
                 // llama3.2:3b claims 131072 tokens, which pinned 17.2 GB of KV cache
                 // for a 2 GB model and pushed the machine into swap. Every prompt here
@@ -797,38 +837,67 @@ final class Summariser {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = data
-        req.timeoutInterval = 25
+        // A second card can arrive after the first request has started. Size
+        // the deadline for that possibility even if this call starts alone.
+        req.timeoutInterval = glimmer ? glimmerTimeout : 25
+        return req
+    }
 
+    /// Logs every generation, kept or discarded. `kind` and `pane` are optional so the
+    /// activity path (which has no transcript) can log too.
+    private func call(prompt: String, maxTokens: Int, model overrideModel: String? = nil,
+                      maxChars: Int = 90, multiline: Bool = false,
+                      kind: String = "?", pane: String = "?", promptsSeen: Int = 0) -> String? {
+        guard let req = chatRequest(prompt: prompt, maxTokens: maxTokens, model: overrideModel)
+        else { return nil }
         let started = Date()
         let sem = DispatchSemaphore(value: 0)
-        var out: String?
+        // The completion only hands the data back. Parsing and logging run on
+        // the worker, after checking that this field is still wanted.
+        final class Response: @unchecked Sendable { var data: Data? }
+        let response = Response()
+        let task = session.dataTask(with: req) { data, _, _ in
+            response.data = data
+            sem.signal()
+        }
+        lock.lock()
+        guard let run = active[pane], !run.superseded else {
+            lock.unlock()
+            task.cancel()
+            return nil
+        }
+        let context = logContext[pane]
+        run.task = task
+        modelMonitor?.beginCall()
+        task.resume()
+        lock.unlock()
+
+        let finished = sem.wait(timeout: .now() + req.timeoutInterval + 5) == .success
+        if !finished { task.cancel() }
+        let elapsedMs = Int(Date().timeIntervalSince(started) * 1000)
+        lock.lock()
+        run.task = nil
+        let cancelled = run.superseded
+        lock.unlock()
+
         var raw = ""
+        var out: String?
         var rejection: String?
         var responseReceived = false
-        modelMonitor?.beginCall()
-        URLSession.shared.dataTask(with: req) { d, _, _ in
-            defer { sem.signal() }
-            guard let d,
-                  let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+        if cancelled {
+            rejection = "superseded"
+        } else if finished, let data = response.data,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let message = obj["message"] as? [String: Any],
-                  let text = message["content"] as? String else { return }
+                  let text = message["content"] as? String {
             responseReceived = true
             raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
             out = Self.tidy(text, maxChars: maxChars, multiline: multiline)
             if out == nil { rejection = raw.count > maxChars ? "too-long" : "too-short-or-empty" }
-        }.resume()
-        _ = sem.wait(timeout: .now() + 30)
-        let elapsedMs = Int(Date().timeIntervalSince(started) * 1000)
-        modelMonitor?.finishCall(ms: elapsedMs, ok: responseReceived)
-
-        // Log kept and discarded alike. A heading rejected by a guard never reaches the
-        // screen, so without this the most interesting failures are invisible.
-        let ctx = { () -> (String?, String) in
-            self.lock.lock(); defer { self.lock.unlock() }
-            let c = self.logContext[pane]
-            return (c?.session, c?.agent ?? "?")
-        }()
-        HeadingLog.record(HeadingRecord(
+        }
+        modelMonitor?.finishCall(ms: elapsedMs, ok: responseReceived, cancelled: cancelled)
+        let ctx = (context?.session, context?.agent ?? "?")
+        record(HeadingRecord(
             ts: HeadingLog.stamp(), pane: pane, session: ctx.0, agent: ctx.1,
             kind: kind, model: overrideModel ?? model, promptsSeen: promptsSeen,
             ms: elapsedMs,
@@ -840,10 +909,10 @@ final class Summariser {
     /// Small models like to add quotes, trailing stops, or a "Label:" preamble.
     static func tidy(_ raw: String, maxChars: Int = 90, multiline: Bool = false) -> String? {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Deliberately no "STEP:", though the subtitle prompt now ends with it: the
-        // match is unanchored, so an outcome reading "Next step: run the migration"
-        // would lose everything before it. In 360 generations the model never echoed
-        // the cue, so the guard would only ever have cost something.
+        // Glimmer echoes the subtitle cue. Preserve phrases like "Next step: …".
+        if !multiline, let cue = s.range(of: "STEP:", options: [.anchored, .caseInsensitive]) {
+            s = String(s[cue.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         for marker in ["LABEL:", "NAME:", "FOCUS:", "STATE:"] {
             if let r = s.range(of: marker, options: .caseInsensitive) {
                 s = String(s[r.upperBound...]).trimmingCharacters(in: .whitespaces)

@@ -94,9 +94,11 @@ final class LocalModelMonitor {
         lock.lock(); activeCalls += 1; lock.unlock()
     }
 
-    func finishCall(ms: Int, ok: Bool) {
+    func finishCall(ms: Int, ok: Bool, cancelled: Bool = false) {
         lock.lock()
         activeCalls = max(0, activeCalls - 1)
+        // Superseding a field is expected when a new reply arrives.
+        if cancelled { lock.unlock(); return }
         recentCalls.append(LocalModelCall(
             at: Int(Date().timeIntervalSince1970), ms: ms, ok: ok))
         if recentCalls.count > historyLimit {

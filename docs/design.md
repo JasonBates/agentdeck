@@ -31,9 +31,18 @@ AGENTDECK_MODEL=off                      # no LLM at all
 By default `AGENTDECK_NAMES=all` gives every card a transcript-derived title. Set
 `AGENTDECK_NAMES=fallback` to generate titles only where Herdr has no useful one (normally
 pi and Codex); subtitles and outcomes still generate for every readable transcript.
-Titles regenerate frequently while a session is young, then less often as its purpose
-settles. Subtitles key off real user prompts and outcomes key off completed replies;
-harness-injected context, tool output and resumed-session metadata are filtered out.
+The bridge counts distinct prompts observed since a card appeared. Titles can change
+on each of the first three prompts. The minimum gap then grows to five prompts,
+and to sixteen once the bridge has seen twelve prompts. Subtitles follow new user
+requests. A reply from before the latest request can supply context for the
+subtitle, but cannot produce a status for the new request.
+
+Each model slot handles one field at a time. Pending replies take priority over
+titles and subtitles, keeping arrival order within each group. A new reply on the
+same card cancels an older request. The worker checks again before publishing,
+releases its slot, then plans the next field from the latest transcript. This keeps
+a slow title from blocking a question, without exceeding the concurrency limit.
+Interrupted fields do not advance the refresh count or register as model failures.
 
 An accepted model title also becomes the Herdr tab label. AgentDeck claims only a
 default-labelled tab (shown by Herdr as its number) containing one detected agent,
@@ -43,9 +52,9 @@ Clearing a manual label makes the tab eligible again. Ownership survives bridge 
 labels entirely manual.
 
 All generation attempts, including rejected outputs, are appended as JSONL to
-`~/.local/state/agentdeck/headings.jsonl`. The log rolls to `.1` at 20 MB. Generation is
-serialised off the bridge tick; activity reads only working panes, ignores unchanged
-screens, and has a 20-second per-pane cooldown.
+`~/.local/state/agentdeck/headings.jsonl`. The log rolls to `.1` at 20 MB. The log marks cancelled
+requests as `superseded`. Generation runs off the bridge tick. Screen activity reads
+only working panes, ignores unchanged screens and has a 20-second per-pane cooldown.
 
 > [!warning] Two traps, both cost hours to find
 > **`num_ctx` matters more than model size.** Ollama allocates KV cache for the model's

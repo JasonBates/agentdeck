@@ -100,8 +100,9 @@ final class HTTPServer {
 
     /// Handlers supplied by main.
     var onFocus: ((String) -> Bool)?
-    /// Focus asked for by the laptop deck, which opens a phone thread on the laptop.
-    var onLaptopFocus: ((String) -> Bool)?
+    /// The laptop page selects the laptop for app links only. Both pages
+    /// control the same terminal server, even when the laptop is offline.
+    var onThreadFocus: ((String, Bool) -> Bool)?
     var onWorkspace: ((String) -> Bool)?
     var onCreateTab: ((String) -> Bool)?
     var onAeroSpaceWorkspace: ((String) -> Bool)?
@@ -325,11 +326,15 @@ final class HTTPServer {
 
         case ("POST", "/api/focus"):
             let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
-            if obj?["on"] as? String == "laptop" {
-                act(conn, body: body, key: "paneId", kind: "pane", handler: onLaptopFocus,
-                    actionQueue: laptopActions)
-            } else {
+            let target = Self.focusTarget(pane: obj?["paneId"] as? String, on: obj?["on"] as? String)
+            switch target {
+            case .pane:
                 act(conn, body: body, key: "paneId", kind: "pane", handler: onFocus)
+            case .localThread, .laptopThread:
+                let laptop = target == .laptopThread
+                act(conn, body: body, key: "paneId", kind: "pane",
+                    handler: onThreadFocus.map { focus in { focus($0, laptop) } },
+                    actionQueue: laptop ? laptopActions : actions)
             }
 
         case ("POST", "/api/workspace"):
@@ -381,6 +386,14 @@ final class HTTPServer {
         default:
             respond(conn, status: "404 Not Found", body: Data("not found".utf8), type: "text/plain")
         }
+    }
+
+    enum FocusTarget { case pane, localThread, laptopThread }
+
+    static func focusTarget(pane: String?, on destination: String?) -> FocusTarget {
+        guard pane?.hasPrefix(RemoteThread.panePrefix) == true else { return .pane }
+        // Older Studio pages omit "on". Only the laptop page opts in to SSH.
+        return destination == "laptop" ? .laptopThread : .localThread
     }
 
     /// One shape for every action: a JSON body with one id, checked against the last

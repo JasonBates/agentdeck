@@ -34,6 +34,8 @@ struct TranscriptDigest {
     /// This is what the state summary reads: did it finish, what's next, what's blocked.
     var lastReply: String
     var lastReplyKey: Int
+    /// A prior reply can explain a short follow-up, but is not its outcome.
+    var replyAfterPrompt = true
     /// A name the user gave the session themselves (Claude's `/rename`). When present it
     /// is the card's title outright and the model is not asked for one.
     var userTitle: String? = nil
@@ -74,6 +76,12 @@ enum Transcript {
 
         var users: [String] = []
         var assistants: [String] = []
+        // Rows arrive newest first. Use the request we actually keep, so
+        // injected context and acknowledgements do not erase a real answer.
+        var requestAnswered: Bool?
+        var greetingAnswered: Bool?
+        var promptStamp = ""
+        var replyStamp = ""
         // Greetings and acknowledgements, kept only in case the session has nothing else.
         var social: [String] = []
 
@@ -91,13 +99,24 @@ enum Transcript {
                 // "good morning" is a real turn but asks for nothing, so it must not be
                 // counted as a request — see carriesIntent.
                 if Self.carriesIntent(text) {
+                    if users.isEmpty {
+                        requestAnswered = !assistants.isEmpty
+                        promptStamp = obj["timestamp"] as? String ?? ""
+                    }
                     users.append(clipped)
                 } else if social.count < 2 {
+                    if social.isEmpty { greetingAnswered = !assistants.isEmpty }
                     social.append(clipped)
                 }
             case "assistant" where assistants.count < assistantTurns:
-                // Keep the newest reply at full length; it's the state summary's input.
-                assistants.append(assistants.isEmpty ? String(text.prefix(1400)) : clipped)
+                // Preserve closing questions as well as the lead within the model's budget.
+                if assistants.isEmpty {
+                    replyStamp = obj["timestamp"] as? String ?? ""
+                    assistants.append(text.count <= 1400 ? text :
+                        String(text.prefix(900)) + "\n…\n" + String(text.suffix(497)))
+                } else {
+                    assistants.append(clipped)
+                }
             default:
                 continue
             }
@@ -119,9 +138,10 @@ enum Transcript {
             requests: users.reversed().map { "- \($0)" }.joined(separator: "\n"),
             recent: recent.joined(separator: "\n"),
             lastPrompt: users.first ?? "",
-            lastPromptKey: (users.first ?? "").hashValue,
+            lastPromptKey: [promptStamp, users.first ?? ""].hashValue,
             lastReply: assistants.first ?? "",
-            lastReplyKey: (assistants.first ?? "").hashValue,
+            lastReplyKey: [replyStamp, assistants.first ?? ""].hashValue,
+            replyAfterPrompt: requestAnswered ?? greetingAnswered ?? !assistants.isEmpty,
             userTitle: kind == "claude" ? userTitle(path: path, size: size, mtime: mtime) : nil,
             stamp: mtime
         )
@@ -234,6 +254,16 @@ enum Transcript {
                   p["type"] as? String == "message",
                   let role = p["role"] as? String,
                   let text = flatten(p["content"]) else { return nil }
+            // Desktop records answers to multiple-choice prompts in an envelope.
+            // Keep only the selected answers, without the question or tool IDs.
+            let start = "<send_user_message_question_reply>"
+            let end = "</send_user_message_question_reply>"
+            if role == "user", text.hasPrefix(start), text.hasSuffix(end) {
+                let body = text.dropFirst(start.count).dropLast(end.count)
+                guard let items = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [[String: Any]]
+                else { return nil }
+                return (role, items.compactMap { $0["answer"] as? String }.joined(separator: "\n"))
+            }
             return (role, text)
         case "agy":
             // Antigravity writes one row per step. Only two kinds are conversation:

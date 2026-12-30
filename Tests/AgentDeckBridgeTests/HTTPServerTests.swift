@@ -6,6 +6,16 @@ final class HTTPServerTests: XCTestCase {
         (["POST /api/focus HTTP/1.1"] + lines).joined(separator: "\r\n")
     }
 
+    func testAppThreadFocusFollowsPageAndPanesStayLocal() {
+        for id in ["rc:cse_example", "rc:codex:example", "rc:agy:example"] {
+            XCTAssertEqual(HTTPServer.focusTarget(pane: id, on: nil), .localThread)
+            XCTAssertEqual(HTTPServer.focusTarget(pane: id, on: "studio"), .localThread)
+            XCTAssertEqual(HTTPServer.focusTarget(pane: id, on: "laptop"), .laptopThread)
+        }
+        XCTAssertEqual(HTTPServer.focusTarget(pane: "w1:p2", on: "laptop"), .pane)
+        XCTAssertEqual(HTTPServer.focusTarget(pane: "w1:p2", on: "studio"), .pane)
+    }
+
     func testMissingContentLengthMeansEmptyBody() {
         XCTAssertEqual(HTTPServer.contentLength(head("Host: x")), 0)
     }

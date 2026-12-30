@@ -36,9 +36,8 @@
     --pi: #b48ead;
     --agy: #7aa2f7;
     --mono: ui-monospace, "SF Mono", Menlo, monospace;
-    /* Nine tiles is the worst case: 3 rows must fit between header and status rail.
-       Rows still grow past this when a card needs it. */
-    --row: 176px;
+    /* A shared floor keeps short cards and drag targets the same size. */
+    --row: 154px;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
@@ -129,22 +128,21 @@
   .live { width: 8px; height: 8px; border-radius: 50%; background: var(--idle); }
   .live.off { background: var(--dead); }
 
+  #focusError:not(:empty) {
+    position: fixed; bottom: calc(16px + env(safe-area-inset-bottom)); left: 50%;
+    transform: translateX(-50%); z-index: 20; pointer-events: none;
+    max-width: 90vw; width: max-content; border-radius: 8px; padding: 9px 14px;
+    background: var(--card-hi); border: 1px solid var(--dead); font-size: 13px;
+  }
+
   /* ---- grid ---- */
   main {
     flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch;
-    padding: 14px 18px 8px;
-    display: grid; gap: 12px;
+    padding: 10px 18px 8px;
+    display: grid; gap: 10px 12px;
     grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    /* Generous fixed floor (--row, set on the card and the empty slot) rather than 1fr:
-       stretching rows to fill the panel opens a dead gulf between the title and the
-       meta row inside each card. This leaves modest space below the last row instead,
-       which reads as deliberate. Tune --row to taste once it's on the real panel.
-       The floor lives on the cells, not in a minmax() here, because a row sized
-       minmax(176px, auto) only grows past 176px while the panel has spare height: on a
-       full deck a card with more to say stayed at the floor and its text was cut. A
-       max-content row always takes the height of its tallest card. Not auto: an auto
-       row's minimum is the card's min-height once one is set, so in Safari a full deck
-       held every row at the floor again. */
+    /* Grow with the tallest card, even on a full iPad in Safari. A minmax row
+       can stop at its minimum and clip the last lines when the panel fills. */
     grid-auto-rows: max-content;
     align-content: start;
   }
@@ -154,9 +152,9 @@
     border: 1px solid var(--line);
     border-left: 3px solid var(--dim);
     border-radius: 12px;
-    padding: 12px 14px 11px;
+    padding: 10px 12px 9px;
     min-height: var(--row);
-    display: flex; flex-direction: column; gap: 8px;
+    display: flex; flex-direction: column; gap: 5px;
     transition: background .12s ease, transform .12s ease;
   }
   /* Nothing in a card may shrink: Safari squashes a line-clamped title (-webkit-box,
@@ -285,8 +283,8 @@
   }
   /* The sweep is live information, not a shade, so selection doesn't dim it. */
   .card.working.focused::before { opacity: 1; }
-  /* Two things are focused at once: the Herdr pane on the desktop, and the phone thread
-     open in the Claude app. They get the same ring in different colours so both show
+  /* A Herdr pane and an app thread can both be focused at once.
+     They get the same ring in different colours so both show
      and neither can be mistaken for the other — white for Herdr, violet for the app.
      Violet because every other hue on the page already means something: amber working,
      green finished, red blocked, teal background work, periwinkle AeroSpace focus. */
@@ -311,18 +309,6 @@
   }
   /* Dropping onto another card trades places with it. */
   .card.dropzone { outline: 2px dashed #6f7a8c; outline-offset: -4px; }
-  /* A phone or claude.ai thread behind `claude remote-control`: a faint wifi mark in
-     --muted grey, centred behind the prose. Only background-image and its placement are
-     set, never the `background` shorthand, so the working, unread and blocked washes
-     above keep their colour; and both pseudo-elements are already spoken for (the
-     sweep, the corner dot), so the mark can't live on one of those. A data URI can't
-     read a CSS variable, which is why the grey is spelled out. */
-  .card.remote {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 4 64 46'%3E%3Cg fill='none' stroke='%23868e9c' stroke-opacity='.24' stroke-width='5' stroke-linecap='round'%3E%3Cpath d='M23.5 35.5a12 12 0 0 1 17 0'/%3E%3Cpath d='M15 27a24 24 0 0 1 34 0'/%3E%3Cpath d='M6.5 18.5a36 36 0 0 1 51 0'/%3E%3C/g%3E%3Ccircle cx='32' cy='44' r='4' fill='%23868e9c' fill-opacity='.24'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: center;
-    background-size: auto 46%;
-  }
   /* An empty slot. The deck is a board you arrange rather than a queue, so a gap you
      leave stays a gap — and it only draws itself while you're holding a card, because
      the rest of the time the empty space is the point. */
@@ -378,7 +364,7 @@
   .card.starting .focus { font-family: var(--mono); font-size: 12px; }
   .title {
     font-size: 15px; line-height: 1.3; color: var(--text);
-    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
     overflow: hidden;
   }
   /* Subtitle: where the last five turns have got to. Sits directly under the title
@@ -408,34 +394,23 @@
   }
   .activity::before { content: '▸ '; color: var(--dim); }
 
-  /* State of play from the latest reply, as three labelled rows: done, next, ask. The
-     block you read when deciding which agent to go to, so it gets a rule and real
-     contrast. Each row is one line, clipped: the label is what you scan for, and a clause
-     that needs a second line is a clause the model was told not to write. The ask row is
-     the one that changes what you do, so it is the one in colour. */
+  /* One status. Clamping the whole block lets the second line use the label's space. */
   .outcome {
-    display: flex; flex-direction: column; gap: 3px;
-    padding-left: 9px; border-left: 2px solid #343a45;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; overflow-wrap: anywhere;
+    padding-left: 8px; border-left: 2px solid #343a45;
     font-size: 12.5px; line-height: 1.35; color: #b9c0cc;
   }
-  /* Two lines each, then clipped: a 14-word clause needs two on a 300px card, and a
-     clause cut at one line was the illegibility this block exists to replace. */
-  .outcome .o { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
-  .outcome .o span:last-child {
-    min-width: 0; display: -webkit-box; -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical; overflow: hidden;
-  }
   .outcome .l {
-    flex: none; width: 30px; font: 600 9.5px/1 var(--mono); letter-spacing: .08em;
+    margin-right: 5px; font: 600 10px/1 var(--mono); letter-spacing: .08em;
     text-transform: uppercase; color: var(--dim);
   }
-  .outcome .ask { color: #f0d9b0; }
-  .outcome .ask .l { color: var(--working); }
   .card.working .outcome { border-left-color: #6b4f28; }
-  .card.has-ask .outcome { border-left-color: var(--working); }
+  .card .outcome.ask { color: #f0d9b0; border-left-color: var(--working); }
+  .outcome.ask .l { color: var(--working); }
 
   /* Context-window gauge. */
-  .ctx { display: flex; align-items: center; gap: 7px; margin-top: 2px; }
+  .ctx { display: flex; align-items: center; gap: 7px; margin-top: 1px; }
   .ctx .track {
     display: block; flex: 1; height: 6px; border-radius: 3px;
     background: #2b3038; overflow: hidden;
@@ -452,8 +427,11 @@
   .ctx.hot  .fill { background: var(--dead); }
   .ctx .pct { font: 10px/1 var(--mono); color: var(--dim); font-variant-numeric: tabular-nums; }
 
-  .meta { margin-top: auto; display: flex; align-items: center; gap: 8px; min-height: 18px; }
-  .proj { font: 11px/1 var(--mono); color: var(--muted); }
+  .meta { margin-top: auto; display: flex; align-items: center; gap: 8px; min-height: 15px; }
+  .proj {
+    font: 11px/1 var(--mono); color: var(--muted);
+    min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  }
   .ago {
     font: 11px/1 var(--mono); color: var(--dim); font-variant-numeric: tabular-nums;
     margin-left: auto; text-align: right; white-space: nowrap;
@@ -727,7 +705,7 @@
     .clock { font-size: 11px; }
 
     main {
-      --row: 164px;
+      --row: 148px;
       padding: 8px 10px; gap: 8px;
       grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
     }
@@ -747,12 +725,8 @@
     .phase { gap: 5px; font-size: 10px; }
     .phase .tok { display: none; }   /* elapsed earns the width here; tokens don't */
     .activity { display: none; }
-    .outcome { font-size: 10px; line-height: 1.25; padding-left: 6px; gap: 2px; }
-    .outcome .o span:last-child { -webkit-line-clamp: 1; }
-    .outcome .l { width: 24px; font-size: 8px; }
-    /* Only the question earns card space at this size; done and next don't. */
-    .outcome .o:not(.ask) { display: none; }
-    .card:not(.has-ask) .outcome { display: none; }
+    .outcome { font-size: 10px; line-height: 1.25; padding-left: 6px; }
+    .outcome .l { font-size: 8px; }
     .ctx { gap: 5px; margin-top: 0; }
     .ctx .track { height: 4px; }
     .ctx .pct { font-size: 8px; }
@@ -856,14 +830,6 @@
   .aero.unavail .aero-tile { cursor: default; }
   .aero-note {
     grid-column: 1 / -1; font-size: 12px; color: var(--muted); padding: 0 4px;
-  }
-  /* iPad landscape, from the 10.5-inch (1112 x 834) to the 11-inch Pro (1210 x 834):
-     with the workspace bar in place, exactly two rows of three cards fill the grid
-     instead of two and a slice of a third. The floor is a share of the grid's own
-     height (cqh, hence the container), so more than six agents still scroll. */
-  @media (min-width: 901px) and (max-width: 1210px) and (orientation: landscape) and (min-height: 501px) {
-    main { container-type: size; }
-    .card, .hole { min-height: calc((100cqh - 12px) / 2); }
   }
   /* Portrait and split view: numbers and icons only, one row. */
   @media (max-width: 900px) {
@@ -970,6 +936,7 @@
 <nav class="aero" id="aero" aria-label="AeroSpace workspaces"></nav>
 
 <main id="grid"><div class="empty">connecting…</div></main>
+<div id="focusError" role="alert"></div>
 
 <footer>
   <div class="quota" id="cap"></div>
@@ -994,8 +961,11 @@
     return p + '/';
   })();
 
-  var laptopAero = new URLSearchParams(location.search).get('aerospace') === 'laptop'
-    || /^\/deck2(?:\/|$)/.test(location.pathname);
+  // The two installed paths have fixed targets. The query option is for previews
+  // and custom paths, where there is no separate laptop page.
+  var laptopAero = /^\/deck2(?:\/|$)/.test(location.pathname) ||
+    (!/^\/deck(?:\/|$)/.test(location.pathname) &&
+     new URLSearchParams(location.search).get('aerospace') === 'laptop');
 
   var grid = document.getElementById('grid');
   var pills = document.getElementById('pills');
@@ -1007,23 +977,23 @@
   var age = document.getElementById('age');
   var bridgeState = document.getElementById('bridgeState');
   var lastMsg = 0;
-  // The deck holds three boards: one of Herdr panes, one of Claude's remote-control
-  // threads (the phone and claude.ai ones), and a mixed one, All, holding every card.
-  // Antigravity's threads are remote too, but they have a pill of their own and stay
-  // off the Claude board. The mixed board is arranged
-  // on its own, so a card has a cell on its own board and another on the mixed one, and
-  // moving it on one leaves it where it was on the other. Their ids can't be mistaken
-  // for a project's, which are Herdr workspace ids or repo keys.
-  var ALL_HERDR = ':herdr', ALL_CLAUDE = ':rc', ALL = ':all';
+  // Terminal panes and each app's threads have separate arrangements. Moving a card
+  // on All leaves its place on its own board alone.
+  var ALL_HERDR = ':herdr', ALL_CLAUDE = ':rc', ALL_CODEX = ':codex', ALL = ':all';
   function isRemote(paneId) { return String(paneId).indexOf('rc:') === 0; }
   function isAgyThread(paneId) { return String(paneId).indexOf('rc:agy:') === 0; }
-  function isClaudeThread(paneId) { return isRemote(paneId) && !isAgyThread(paneId); }
-  // Which run of cells a card's place is counted in. The three share one table and
-  // number their cells separately, so two cards trade places only within one.
+  function isCodexThread(paneId) { return String(paneId).indexOf('rc:codex:') === 0; }
+  function isClaudeThread(paneId) {
+    return isRemote(paneId) && !isAgyThread(paneId) && !isCodexThread(paneId);
+  }
+  // Only cards on the same board can trade places in a filtered project.
   function cellsOf(paneId) {
+    if (isCodexThread(paneId)) return 'codex';
     return isAgyThread(paneId) ? 'agy' : isRemote(paneId) ? 'claude' : 'herdr';
   }
-  function isBoard(id) { return id === ALL_HERDR || id === ALL_CLAUDE || id === ALL; }
+  function isBoard(id) {
+    return id === ALL_HERDR || id === ALL_CLAUDE || id === ALL_CODEX || id === ALL;
+  }
   // A filter by agent rather than by project: every Antigravity card, pane or thread.
   // Its conversations mostly live behind one background server and spread across
   // projects, so "what is Antigravity doing" has no project pill to answer it.
@@ -1060,7 +1030,7 @@
     } catch (e) {}
   }
 
-  // The mixed board's cells, kept apart from the two boards'. The first time it opens it
+  // The mixed board's cells, kept apart from the others. The first time it opens it
   // is the Herdr board you already know, with the threads taking the first free cells.
   var mixedSlots = null;
   try { mixedSlots = JSON.parse(localStorage.getItem('agentdeck.mixedSlots') || 'null'); }
@@ -1091,7 +1061,7 @@
 
   // Drop onto another card: they trade cells. Sliding a whole run of cards along to
   // make room is what the gaps exist to avoid, so nothing else on the board moves.
-  // The two boards number their cells separately, so a phone thread and a Herdr pane
+  // The boards number their cells separately, so a desktop thread and a Herdr pane
   // side by side in a project view have no cells to trade. The mixed board numbers
   // them together, so there they trade like any two cards.
   function swapSlots(dragId, targetId) {
@@ -1132,7 +1102,7 @@
   // cards need. Slots are numbered along the flow, so scanning up from zero is a
   // top-row-down, left-to-right scan at whatever width the deck is being read at.
   // One board at a time: `map` holds its cells and `owns` says which ids in it are its
-  // cards, since the Herdr and Claude boards share one table and only a board's own cells
+  // cards, since the separate boards share one table and only a board's own cells
   // count as taken.
   function onHerdr(id) { return !isRemote(id); }
   function onMixed() { return true; }
@@ -1227,19 +1197,18 @@
     return '<div class="phase">' + bits.join('') + '</div>';
   }
 
-  // Three rows, each present only when the model had something to put in it.
+  // Prioritise a question over next steps, then completed work. Preserve all
+  // three in the hover text without taking over the card's tap or drag.
   function outcomeHTML(o) {
-    if (!o || !(o.done || o.next || o.ask)) return '';
-    function row(cls, label, text) {
-      return text
-        ? '<div class="o ' + cls + '"><span class="l">' + label + '</span><span>' +
-          esc(text) + '</span></div>'
-        : '';
-    }
-    return '<div class="outcome">' +
-             row('done', 'done', o.done) + row('next', 'next', o.next) +
-             row('ask', 'ask', o.ask) +
-           '</div>';
+    if (!o) return '';
+    var keys = ['ask', 'next', 'done'].filter(function (k) {
+      return typeof o[k] === 'string' && o[k].trim();
+    });
+    if (!keys.length) return '';
+    var key = keys[0];
+    var full = keys.map(function (k) { return k + ' ' + o[k].trim(); }).join('\n');
+    return '<div class="outcome ' + key + '" title="' + esc(full) + '">' +
+           '<span class="l">' + key + '</span> ' + esc(o[key].trim()) + '</div>';
   }
 
   function ctxHTML(c) {
@@ -1257,6 +1226,8 @@
   // its label was promoted into the card title — printing it in both places would
   // just be the old duplication moved somewhere new.
   function wsHTML(a) {
+    // App threads borrow a workspace for routing. Its name may describe Claude.
+    if (isCodexThread(a.paneId)) return '<span class="ws">Desktop</span>';
     return '<span class="ws">' + esc(a.workspaceLabel) +
            (a.tabLabel ? '<span class="tab"> : ' + esc(a.tabLabel) + '</span>' : '') +
            '</span>';
@@ -1382,18 +1353,21 @@
 
     releaseDeadSlots(all, d.herdr && d.herdr.ok);
     herdrAgents = placeAgents(herdrAgents, slots, onHerdr);
-    // Claude's threads and Antigravity's are placed apart, so the Claude board has no
-    // holes where an Antigravity thread would otherwise be holding a cell.
-    var claudeAgents = placeAgents(rcAgents.filter(function (a) {
-      return isClaudeThread(a.paneId);
-    }), slots, isClaudeThread);
-    rcAgents = claudeAgents.concat(placeAgents(rcAgents.filter(function (a) {
-      return isAgyThread(a.paneId);
-    }), slots, isAgyThread));
+    function placeThreads(owns) {
+      return placeAgents(rcAgents.filter(function (a) { return owns(a.paneId); }), slots, owns);
+    }
+    var claudeAgents = placeThreads(isClaudeThread);
+    var codexAgents = placeThreads(isCodexThread);
+    rcAgents = claudeAgents.concat(codexAgents, placeThreads(isAgyThread));
+    if (selected === ALL_CODEX && !codexAgents.length) selected = ALL;
+    var codexNameInUse = ws.some(function (w) { return String(w.label).toLowerCase() === 'codex'; }) ||
+      folderIds.some(function (id) { return id.toLowerCase() === FOLDER + 'codex'; });
     var mixedAgents = placeAgents(all, mixedSlots, onMixed);
     pills.innerHTML = pill(ALL, 'All', tally(mixedAgents, false)) +
       pill(ALL_HERDR, 'Herdr', tally(herdrAgents, false)) +
       pill(ALL_CLAUDE, 'Claude', tally(claudeAgents, false)) +
+      (codexAgents.length ? pill(ALL_CODEX, codexNameInUse ? 'Codex Desktop' : 'Codex',
+                                 tally(codexAgents, false)) : '') +
       (agyCount ? pill(KIND_AGY, 'agy', tally(herdrAgents.concat(rcAgents).filter(isAgy), false)) : '') +
       folderIds.map(function (id) {
         return pill(id, id.slice(FOLDER.length),
@@ -1421,6 +1395,7 @@
     // project; workspaceId is the compatibility fallback for an older bridge.
     var agents = selected === ALL_HERDR ? herdrAgents
                : selected === ALL_CLAUDE ? claudeAgents
+               : selected === ALL_CODEX ? codexAgents
                : selected === ALL ? mixedAgents
                : selected === KIND_AGY ? herdrAgents.concat(rcAgents).filter(isAgy)
                : isFolderPill(selected) ? herdrAgents.concat(rcAgents).filter(function (a) {
@@ -1471,11 +1446,11 @@
     // this point is the directory, which the subtitle now shows as a directory.
     var title = a.starting ? 'Agent starting' : a.title;
     var focus = a.starting ? homePath(a.cwd) : a.focus;
+    var outcome = outcomeHTML(a.outcome);
     return '<div class="card ' + st + (unread ? ' unread' : '') +
                (a.focused ? ' focused' : '') +
                (isAged(a, st, unread) ? ' aged' : '') +
                (a.starting ? ' starting' : '') +
-               (a.outcome && a.outcome.ask ? ' has-ask' : '') +
                (String(a.paneId).indexOf('rc:') === 0 ? ' remote' : '') +
                '" data-pane="' + esc(a.paneId) + '">' +
           '<div class="row">' +
@@ -1497,12 +1472,12 @@
           // Activity and outcome both describe current work, and a working card already
           // carries title + subtitle + phase + context + outcome. Showing both overflowed
           // the tile at nine-up. Activity is the fallback for when there's no outcome yet.
-          (a.activity && st === 'working' && !a.outcome
+          (a.activity && st === 'working' && !outcome
             ? '<div class="activity">' + esc(a.activity) + '</div>' : '') +
           // Context gauge sits above the outcome: it's a property of the session, read
           // at a glance, where the outcome is prose you stop to read.
           ctxHTML(a.context) +
-          outcomeHTML(a.outcome) +
+          outcome +
           '<div class="meta">' +
             // The address above already names the workspace, and you name your
             // workspaces after the repo, so this is the same word twice on almost every
@@ -1845,14 +1820,30 @@
   setInterval(tick, 1000);
   tick();
 
+  var focusError = document.getElementById('focusError');
+  var focusAttempt = 0, focusTimer;
   function act(el, path, payload) {
     el.classList.add('flash');
     setTimeout(function () { el.classList.remove('flash'); }, 220);
+    var attempt = 0;
+    if (path === 'api/focus') {
+      attempt = ++focusAttempt;
+      clearTimeout(focusTimer);
+      focusError.textContent = '';
+    }
     fetch(BASE + path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
-    }).catch(function () {});
+    }).then(function (r) {
+      if (attempt && !r.ok) throw new Error('Focus failed');
+    }).catch(function () {
+      if (!attempt || attempt !== focusAttempt) return;
+      focusError.textContent = laptopAero && isRemote(payload.paneId)
+        ? 'Couldn’t open that session on the laptop.'
+        : 'Couldn’t switch to that session.';
+      focusTimer = setTimeout(function () { focusError.textContent = ''; }, 4000);
+    });
   }
 
 
@@ -2004,13 +1995,13 @@
 
   // Tap a card → focus that agent. Herdr switches workspace on its own when the
   // target pane lives in another one, so this doubles as a cross-space jump. The laptop
-  // deck says so, and a phone thread then opens in the laptop's Claude app.
+  // deck identifies itself so the bridge can route taps to the correct app.
   grid.addEventListener('click', function (e) {
     if (Date.now() - droppedAt < DROP_CLICK_MS) return;   // that tap was a drag
     var card = e.target.closest ? e.target.closest('.card') : null;
-    if (card) act(card, 'api/focus', laptopAero
-      ? { paneId: card.getAttribute('data-pane'), on: 'laptop' }
-      : { paneId: card.getAttribute('data-pane') });
+    if (card) act(card, 'api/focus', {
+      paneId: card.getAttribute('data-pane'), on: laptopAero ? 'laptop' : 'studio'
+    });
   });
 
   // ---- drag to rearrange -------------------------------------------------

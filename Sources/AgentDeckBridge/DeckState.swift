@@ -179,7 +179,8 @@ enum Deck {
                         herdrDetail: String?,
                         source: HerdrSource?,
                         summariser: Summariser?,
-                        events: FeedStatus = FeedStatus(ok: false, detail: "not started")) -> DeckPayload {
+                        events: FeedStatus = FeedStatus(ok: false, detail: "not started"),
+                        desktopRollouts: [String: String] = [:]) -> DeckPayload {
         // Herdr should never repeat an id, but a duplicate in someone else's output
         // must not trap the bridge into a restart loop. First sighting wins.
         let wsById = Dictionary(snap.workspaces.map { ($0.workspaceId, $0) },
@@ -265,7 +266,8 @@ enum Deck {
 
             // Card names come from the transcript, for working and idle agents alike,
             // and regenerate only when the file has actually been written to.
-            let transcript = ContextReader.path(agent: a.agent, session: a.agentSession, cwd: a.cwd)
+            let transcript = desktopRollouts[a.paneId]
+                ?? ContextReader.path(agent: a.agent, session: a.agentSession, cwd: a.cwd)
             let wantsName = Deck.namingMode == "all" || titleWasGeneric
             var digest: TranscriptDigest?
             if let transcript {

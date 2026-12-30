@@ -5,7 +5,7 @@ served from a Mac to any browser on your Tailscale network. Put an old iPad next
 keyboard and it shows every Claude Code, Codex, pi and Antigravity session at once: which one is
 working, which one finished while you were looking elsewhere, and what each one is
 actually doing, in a title, a subtitle and an outcome written by a local model from the
-session's own transcript. Tap a card to focus that pane in Herdr.
+session's own transcript. Tap a card to focus its pane or open the corresponding app thread.
 
 ```
 Herdr (Unix socket)  →  agentdeck-bridge (Swift, macOS)  →  SSE  →  browser
@@ -25,16 +25,16 @@ from Omarchy/Quickshell to macOS.
   stay under one project pill and keep their own workspace label on the card.
 - Live state pushed over Server-Sent Events. A focus change on the desktop reaches the
   panel in 25 to 90 ms; a one-second poll remains as a reconciliation backstop.
-- Per card: a stable session title, the step now underway, the latest outcome, the
-  agent's own phase line, context-window fill, background shells and subagents still
-  running, and whether the reply landed since you last looked.
-- Three boards: **All** for every card, which is where the deck opens, **Herdr** for
-  panes and **Claude** for Claude's remote-control threads. Each keeps its own arrangement per device,
-  so a card can sit in one place on All and another on its own board; long-press and drag
-  to arrange. Project pills filter across both, with a thread under the project it is
-  working in. **+** opens a new Herdr tab in the selected project.
+- Each card shows the title, current focus and context gauge. One status takes
+  up to two lines. **Ask** takes priority, followed by **Next**, then **Done**.
+  On a desktop, hover over the status for the other details.
+- **All** opens by default. **Herdr** shows terminal panes, **Claude** shows remote
+  Claude threads and **Codex** appears when a Codex Desktop thread is available.
+  Each board remembers its own arrangement per device. Long-press and drag
+  to arrange cards. Project filters work across boards. **+** opens a new
+  Herdr tab in the selected project.
 - A pill for a folder that is not a repository, such as a notes vault, if you name it in
-  `AGENTDECK_FOLDER_PILLS`: every card, of any agent and on either board, working in or
+  `AGENTDECK_FOLDER_PILLS`: every card, of any agent and on any board, working in or
   below that folder, under the folder's own name. A session started elsewhere joins it
   once it reads or edits a file there, so one started at the top of a vault still lands
   under the folder it is working in.
@@ -64,6 +64,14 @@ dashboards do, because that is where the useful signal is.
   under `~/.gemini/antigravity-cli/brain` (or `~/.gemini/antigravity/brain`). Bounded excerpts of your own prompts and the agent's
   replies are sent to **Ollama on 127.0.0.1** to generate headings. Nothing is sent
   anywhere else. Set `AGENTDECK_MODEL=off` and no transcript text leaves the process.
+- **Codex Desktop**, only with `AGENTDECK_CODEX_DESKTOP=1` and a configured
+  `AGENTDECK_REMOTE_WORKSPACE`. The bridge opens `~/.codex/state_5.sqlite` and
+  `~/.codex/thread_history_1.sqlite` read-only. All and Codex show up to 12
+  top-level user threads while running and for 30 minutes after the last turn.
+  In-progress threads without updates for a day expire. Archived threads, child
+  agents and sessions already shown in a terminal are excluded. Cards use the
+  same local transcript summaries as terminal sessions. Taps send a
+  `codex://threads/<id>` link to the selected Mac, which needs that thread available.
 - **Antigravity's conversation list**, only with `AGENTDECK_AGY_THREADS=1`:
   `~/.gemini/antigravity-cli/conversation_summaries.db` (each conversation's id, title,
   folder, run state and last change), each one's `annotations/<id>.pbtxt` (whether it is
@@ -77,9 +85,6 @@ dashboards do, because that is where the useful signal is.
   Chromium browser (for example `Google Chrome`) whose existing Antigravity tab is reused
   through AppleScript, so taps do not pile up tabs; macOS asks once for permission to
   control it. It needs `AGENTDECK_REMOTE_WORKSPACE` too.
-- **A presence command**, only if you set `AGENTDECK_PRESENCE_COMMAND`: it is run on each
-  tap of a thread card from a deck that is not the laptop deck, and if it prints `laptop`
-  the thread opens on the laptop (over the `laptop` SSH alias) instead of on this Mac.
 - **A heading log** at `~/.local/state/agentdeck/headings.jsonl`: every generated
   heading, accepted or rejected, with the pane and transcript path. It rolls at 20 MB.
   Delete it whenever you like.
@@ -257,6 +262,24 @@ not be repeated; set it to an empty string to clear it.
 | `AGENTDECK_BACKGROUND_INTERVAL` | | `5` | seconds between screen reads of idle Claude and Codex panes |
 | `AGENTDECK_DEBUG` | | unset | `1` logs generation decisions to stderr |
 
+For Muse Glimmer 1.5 on Apple silicon, set `AGENTDECK_MODEL=muse-glimmer-1.5:30b-nvfp4`
+with the model installed in Ollama. The bridge selects low reasoning effort and allows
+512 extra tokens per request because Glimmer still reasons when thinking is disabled.
+Card text limits stay the same. Each request asks Ollama to keep the model loaded for
+30 minutes. The default model remains Gemma.
+
+When Glimmer handles every field, the bridge counts cards that need work, including
+those already running. It starts one request for a single card, up to two for two
+or three cards, and up to four for larger batches. In-flight requests finish as the
+queue shrinks. Adaptive mode allows up to 90 seconds per model request.
+Status updates take priority across cards. A fresh reply interrupts the same card's
+unfinished title, subtitle or older summary. AgentDeck resumes any title or subtitle
+still needed after the latest status. A new prompt clears the previous status until
+there is a reply. Each card can refresh its title on the first three prompts, then
+after five more prompts. From prompt 12 onward, titles refresh after 16 new prompts
+since the last title. Manually named sessions keep their titles.
+Other models and split-model setups keep one request at a time.
+
 Installer-only variables: `AGENTDECK_IDENTITY`, `AGENTDECK_DEST`, `AGENTDECK_PLIST`,
 `AGENTDECK_LOG`, `AGENTDECK_PATH`, `AGENTDECK_LABEL`, `AGENTDECK_PUBLIC_PORT`,
 `AGENTDECK_PUBLIC_PATH`, `AGENTDECK_HERDR_CONFIG_PATH`, and
@@ -315,9 +338,10 @@ The standard installation also serves `/deck2/`. It shows the same Studio agents
 metrics, with a **Laptop** AeroSpace row. The bridge reads and switches workspaces
 through `ssh laptop`; configure that alias and key-based SSH access on the bridge's
 host. AeroSpace must be running in the laptop's logged-in session. AgentDeck itself
-stays on the Studio; nothing is installed on the laptop. Tapping a thread card here
-opens it in the laptop's Claude app over the same alias; a Herdr card focuses its pane
-as on `/deck`.
+stays on the Studio. Codex, Claude and Antigravity threads open on the Studio
+from `/deck/` and on the laptop from `/deck2/`. If the chosen Mac is unavailable,
+the page reports the failure. Both pages focus Herdr panes on the Studio.
+The bridge ignores the former `AGENTDECK_PRESENCE_COMMAND` setting.
 
 On either page, tap the **Studio** or **Laptop** label to fold the workspace row into a
 strip about a third of the height, and again to open it. The strip keeps the app icons

@@ -1,5 +1,11 @@
 # AgentDeck Development
 
+## Local checks
+
+See `CONTRIBUTING.md` for the Xcode toolchain. Run `swift test` for Swift
+changes and `uv run --no-project python -m unittest discover -s Tests/Installer`
+for installer and hook changes. Use synthetic test fixtures.
+
 ## Worktree preview
 
 Browser previews are on-demand and must not replace or restart the installed production
@@ -16,8 +22,9 @@ the Corral port through Tailscale as `/test1`, `/test2`, and so on. Press Ctrl-C
 testing is finished; that stops the worktree bridge and removes only its Tailscale route.
 Do not install a watcher or an always-running preview service.
 
-The heading model is `AGENTDECK_MODEL`, default `gemma4:12b` (`Sources/AgentDeckBridge/main.swift`), and it
-drives titles, subtitles and state summaries alike. Before changing it, read
+`AGENTDECK_MODEL` defaults to `gemma4:12b` in `Sources/AgentDeckBridge/main.swift`.
+Titles inherit that model unless `AGENTDECK_TITLE_MODEL` or `--title-model`
+overrides it. Before changing the model, read
 `Evals/subtitle/MODEL-SWITCH.md` — it measures `qwen3.8:27b` against the shipped
 setup and says what to change and, more usefully, what not to.
 

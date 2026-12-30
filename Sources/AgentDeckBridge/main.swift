@@ -98,6 +98,9 @@ let agyThreads: AgyThreads? = {
     return AgyThreads(recentHours: hours, account: env["AGENTDECK_AGY_WEB_ACCOUNT"] ?? "")
 }()
 
+let codexDesktop = remoteWorkspace != nil && env["AGENTDECK_CODEX_DESKTOP"] == "1"
+    ? CodexDesktopThreads() : nil
+
 let modelMonitor: LocalModelMonitor? = modelName == "off"
     ? nil
     : LocalModelMonitor(model: modelName, context: modelContext)
@@ -158,20 +161,6 @@ func openThread(_ pane: String, open: (String) -> Bool) -> Bool {
     return true
 }
 
-// Which Mac a thread should open on when the deck that was tapped does not say. A deck
-// on an iPad or a phone belongs to neither Mac, and opening on the Studio while its owner
-// sits at the laptop opens a page nobody sees. AGENTDECK_PRESENCE_COMMAND names a command
-// that prints "laptop" when the laptop is the one in use; anything else, or no command,
-// means this Mac.
-let presenceCommand = env["AGENTDECK_PRESENCE_COMMAND"]
-    .map { $0.trimmingCharacters(in: .whitespaces) }
-    .flatMap { $0.isEmpty ? nil : $0 }
-func userIsAtLaptop() -> Bool {
-    guard let presenceCommand,
-          let data = try? Shell.run("/bin/sh", ["-c", presenceCommand], timeout: 6),
-          let out = String(data: data, encoding: .utf8) else { return false }
-    return out.trimmingCharacters(in: .whitespacesAndNewlines) == "laptop"
-}
 func openHere(_ url: String) -> Bool { (try? Shell.run("/usr/bin/open", [url])) != nil }
 /// `url` passes through the laptop's shell, so callers hand over only addresses built
 /// from checked parts: no quote can appear in one.
@@ -207,14 +196,6 @@ func openAgyThread(_ pane: String, onLaptop: Bool) -> Bool {
 }
 
 server.onFocus = { pane in
-    if pane.hasPrefix(RemoteThread.panePrefix) {
-        let laptop = userIsAtLaptop()
-        if pane.hasPrefix(AgyThread.panePrefix) {
-            return openAgyThread(pane, onLaptop: laptop)
-        }
-        if laptop { return server.onLaptopFocus?(pane) ?? false }
-        return openThread(pane, open: openHere)
-    }
     guard let src = source else { return false }
     do { try src.focus(pane: pane); return true }
     catch {
@@ -223,24 +204,27 @@ server.onFocus = { pane in
     }
 }
 
-// The laptop deck's taps. Herdr runs here and the laptop attaches to it, so a pane is
-// focused as usual; a thread opens in the laptop's Claude app over the `laptop` alias.
-// The link passes through the laptop's shell, so a thread id is held to letters, digits
-// and underscores before it gets there.
-server.onLaptopFocus = { pane in
-    guard pane.hasPrefix(RemoteThread.panePrefix) else { return server.onFocus?(pane) ?? false }
-    if pane.hasPrefix(AgyThread.panePrefix) {
-        // The address is built here from values read off disk and held to strict
-        // patterns (AgyThread.webURL), so nothing from the request reaches the shell.
-        return openAgyThread(pane, onLaptop: true)
+// The page chooses the Mac. A laptop launch must never fall back to this Mac.
+server.onThreadFocus = { pane, laptop in
+    let launch = laptop ? openOnLaptop : openHere
+    let opened: Bool
+    if pane.hasPrefix(CodexDesktopThread.panePrefix) {
+        opened = codexDesktop?.open(pane: pane, using: launch) ?? false
+    } else if pane.hasPrefix(AgyThread.panePrefix) {
+        opened = openAgyThread(pane, onLaptop: laptop)
+    } else {
+        // The link passes through the laptop's shell. Keep the thread id
+        // restricted to letters, digits and underscores before it gets there.
+        if laptop {
+            let id = pane.dropFirst(RemoteThread.panePrefix.count)
+            guard !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") })
+            else { return false }
+        }
+        opened = openThread(pane, open: launch)
     }
-    let id = pane.dropFirst(RemoteThread.panePrefix.count)
-    guard !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") })
-    else { return false }
-    return openThread(pane) { url in
-        (try? Shell.run("/usr/bin/ssh", RemoteAeroSpace.sshArguments + ["open '\(url)'"],
-                        timeout: 8)) != nil
-    }
+    // App links don't produce a pane focus event. Push the highlight now.
+    if opened { requestTick() }
+    return opened
 }
 
 server.onWorkspace = { ws in
@@ -319,8 +303,16 @@ func runTick() {
                                              threads: agyThreads.current(),
                                              opened: agyThreads.isOpen)
             }
+            let desktop = codexDesktop?.current() ?? []
+            if let codexDesktop {
+                snap = snap.addingCodexDesktopThreads(workspaceLabel: remoteWorkspace,
+                                                      threads: desktop, opened: codexDesktop.isOpen)
+            }
+            let rollouts = Dictionary(desktop.map { ($0.paneId, $0.rolloutPath) },
+                                      uniquingKeysWith: { first, _ in first })
             var built = Deck.payload(from: snap, herdrDetail: "herdr \(snap.version)",
-                                     source: src, summariser: summariser, events: eventStatus)
+                                     source: src, summariser: summariser, events: eventStatus,
+                                     desktopRollouts: rollouts)
             folderPills.mark(&built.agents) { Deck.transcripts[$0] }
             payload = built
             tabTitleSync?.reconcile(snapshot: snap, deckAgents: payload.agents)
