@@ -319,6 +319,10 @@ stays on the Studio; nothing is installed on the laptop. Tapping a thread card h
 opens it in the laptop's Claude app over the same alias; a Herdr card focuses its pane
 as on `/deck`.
 
+On either page, tap the **Studio** or **Laptop** label to fold the workspace row into a
+strip about a third of the height, and again to open it. The strip keeps the app icons
+and still switches workspaces. Each browser remembers the choice for each page.
+
 For a preview or a custom public path, append `?aerospace=laptop` to the page URL.
 The laptop row uses an AeroSpace event subscription over a persistent SSH connection
 and pushes updates through the browser’s existing live stream. Focus events move

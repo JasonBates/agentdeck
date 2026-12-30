@@ -794,7 +794,18 @@
   .aero {
     --aero-focus: #8ea2ff;
     flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px; padding: 4px 18px 0;
+    gap: 2px 12px; padding: 4px 18px 0;
+  }
+  /* Names the Mac this row controls, and folds the row away: tap for the mini strip,
+     tap again for the full tiles. Full width when open, so it is easy to hit. */
+  .aero-label {
+    grid-column: 1 / -1; min-width: 0; height: 24px; margin: 0; padding: 0 4px;
+    display: flex; align-items: center; gap: 6px; text-align: left;
+    background: none; border: 0; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .aero-label::before {
+    content: ''; flex: none; width: 5px; height: 5px; margin: -3px 2px 0 1px;
+    border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
   }
   .aero-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
   /* The bracket spans the group edge to edge, so its ends drop straight down onto the
@@ -844,7 +855,7 @@
   .aero-tile.flash { background: #2a2f39; }
   .aero.unavail .aero-tile { cursor: default; }
   .aero-note {
-    grid-column: 1 / -1; font-size: 12px; color: var(--muted); padding: 0 4px; margin-top: -2px;
+    grid-column: 1 / -1; font-size: 12px; color: var(--muted); padding: 0 4px;
   }
   /* iPad landscape, from the 10.5-inch (1112 x 834) to the 11-inch Pro (1210 x 834):
      with the workspace bar in place, exactly two rows of three cards fill the grid
@@ -859,6 +870,45 @@
     .aero-tile { height: 72px; }
     .aero-app .aero-name { display: none; }
     .aero-apps { flex-direction: row; gap: 4px; }
+  }
+  /* Mini strip: the label moves beside the tiles and each tile becomes one line, its
+     number and small icons. About a third of the open height, still a full-size tap. */
+  .aero.mini { grid-template-columns: auto repeat(3, minmax(0, 1fr)); gap: 2px 10px; }
+  .aero.mini .aero-label { grid-column: auto; height: 44px; padding: 0 6px 0 4px; }
+  .aero.mini .aero-label::before { margin-top: 0; transform: rotate(-45deg); }
+  .aero.mini .aero-bracket { display: none; }
+  .aero.mini .aero-tiles { gap: 4px; }
+  .aero.mini .aero-tile {
+    height: 44px; padding: 0 7px; border-radius: 8px;
+    flex-direction: row; align-items: center; gap: 6px;
+  }
+  .aero.mini .aero-tile.foc { padding: 0 6px; }
+  .aero.mini .aero-head { display: contents; }
+  .aero.mini .aero-num { flex: none; font-size: 13px; }
+  .aero.mini .aero-more { order: 1; flex: none; padding: 0; background: none; font-size: 10px; }
+  .aero.mini .aero-apps { flex-direction: row; gap: 3px; }
+  .aero.mini .aero-app { flex: none; }
+  .aero.mini .aero-app .aero-name { display: none; }
+  .aero.mini .aero-app img, .aero.mini .aero-app .aero-ini { width: 16px; height: 16px; border-radius: 4px; }
+  /* Portrait: three icons only just fit, so the overflow count gives way to them. */
+  @media (max-width: 900px) {
+    .aero.mini .aero-tile { padding: 0 5px; gap: 4px; }
+    .aero.mini .aero-tile.foc { padding: 0 4px; }
+    .aero.mini .aero-more { display: none; }
+    .aero.mini .aero-apps { gap: 2px; }
+    .aero.mini .aero-app img, .aero.mini .aero-app .aero-ini { width: 14px; height: 14px; }
+  }
+  /* Too narrow for number and icons side by side: number above one icon. */
+  @media (max-width: 700px) {
+    .aero.mini { gap: 2px 6px; padding: 4px 10px 0; }
+    .aero.mini .aero-label { width: 28px; justify-content: center; padding: 0; }
+    .aero.mini .aero-label span, .aero.mini .aero-more, .aero.mini .aero-app + .aero-app { display: none; }
+    .aero.mini .aero-tiles { gap: 3px; }
+    .aero.mini .aero-tile, .aero.mini .aero-tile.foc {
+      flex-direction: column; justify-content: center; gap: 2px; padding: 0;
+    }
+    .aero.mini .aero-num { font-size: 11px; }
+    .aero.mini .aero-app { height: 16px; }
   }
   /* iPhone landscape is a four-card control surface with no vertical room. */
   @media (orientation: landscape) and (max-height: 500px) {
@@ -1811,6 +1861,26 @@
   var aeroHTML = '';
   var laptopFocusRevision = -1;
 
+  // Folded or open, remembered separately for each Mac's deck on each screen.
+  var AERO_MINI_KEY = 'agentdeck.aeroMini.' + (laptopAero ? 'laptop' : 'studio');
+  var aeroMini = false;
+  try { aeroMini = localStorage.getItem(AERO_MINI_KEY) === '1'; } catch (e) {}
+  aero.classList.toggle('mini', aeroMini);
+
+  function aeroLabel() {
+    var name = laptopAero ? 'Laptop' : 'Studio';
+    return '<button type="button" class="aero-label" aria-label="' + name + ' workspaces"' +
+      ' aria-expanded="' + !aeroMini + '"><span>' + name + '</span></button>';
+  }
+
+  function toggleAero(label) {
+    aeroMini = !aeroMini;
+    try { localStorage.setItem(AERO_MINI_KEY, aeroMini ? '1' : '0'); } catch (e) {}
+    aero.classList.toggle('mini', aeroMini);
+    label.setAttribute('aria-expanded', String(!aeroMini));
+    aeroHTML = '';   // the label's markup changed under the cached copy
+  }
+
   // Short names for apps too long for a tile (about 69px of text). Anything not listed
   // still truncates with an ellipsis; the tile's aria-label keeps the full name.
   var AERO_ALIASES = {
@@ -1858,7 +1928,7 @@
       if (f.revision < laptopFocusRevision) return;
       laptopFocusRevision = f.revision;
     }
-    var h = laptopAero ? '<div class="aero-note">Laptop</div>' : '';
+    var h = aeroLabel();
     f.monitors.forEach(function (m) {
       h += '<div class="aero-group"><div class="aero-bracket"></div><div class="aero-tiles">';
       m.workspaces.forEach(function (w) { h += aeroTile(w, f.ok); });
@@ -1884,6 +1954,8 @@
   }, true);
 
   aero.addEventListener('click', function (ev) {
+    var label = ev.target.closest('.aero-label');
+    if (label) { toggleAero(label); return; }
     var tile = ev.target.closest('.aero-tile');
     if (!tile || aero.classList.contains('unavail')) return;
     if (!laptopAero) {
