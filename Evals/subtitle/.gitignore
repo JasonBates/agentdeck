@@ -1,6 +1,8 @@
+# The session list and gold labels describe real private sessions. Keep them local.
+manifest.json
+gold.json
 # Regenerable from manifest.json via extract.py + titles.py, and full of verbatim
-# transcript excerpts — book drafts, daily notes, personal reflection. Keep the
-# code, the manifest, the gold labels and the hand scores; leave the corpus out.
+# transcript excerpts. Keep the code and the hand scores; leave the corpus out.
 checkpoints.json
 results*.jsonl
 binary*.jsonl

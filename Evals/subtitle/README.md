@@ -65,6 +65,12 @@ wrong one are the same thing.
 
 ## Running it
 
+`manifest.json` and `gold.json` describe real private sessions, so they are not in the
+repository and the published results cannot be reproduced from it. To run this on your
+own sessions, write both files first: `manifest.json` holds a `sessions` list of
+`{"kind": "claude", "match": "<transcript filename fragment>", "domain": "technical", "note": "<label>"}`
+entries, and `gold.json` maps each checkpoint id from `extract.py` to its reference subtitle.
+
 ```bash
 python3 extract.py      # sessions   -> checkpoints.json
 python3 titles.py       # + the title each checkpoint carried
