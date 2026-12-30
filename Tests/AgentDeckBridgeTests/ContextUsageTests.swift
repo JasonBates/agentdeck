@@ -7,11 +7,11 @@ final class ContextUsageTests: XCTestCase {
         let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: home) }
 
-        let uuid = "63033f4e-9143-41fe-b7d3-35b3e5b462e2"
+        let uuid = "dddddddd-0000-0000-0000-000000000004"
         let storedProject = home
             .appendingPathComponent(".claude/projects", isDirectory: true)
             .appendingPathComponent(
-                "-Users-jasonbates-Obsidian-VAULTS-Trinity-080-Projects----Subjectiv-Book",
+                "-Users-someone-Notes-080-Projects----Example-Book",
                 isDirectory: true
             )
         try fm.createDirectory(at: storedProject, withIntermediateDirectories: true)
@@ -21,7 +21,7 @@ final class ContextUsageTests: XCTestCase {
         let resolved = ContextReader.path(
             agent: "claude",
             session: HerdrAgentSession(kind: "id", value: uuid),
-            cwd: "/Users/jasonbates/Obsidian/VAULTS/Trinity/080 Projects/⭐️ Subjectiv/Book",
+            cwd: "/Users/someone/Notes/080 Projects/⭐️ Example/Book",
             home: home.path
         )
 
